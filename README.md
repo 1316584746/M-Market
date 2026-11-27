@@ -33,7 +33,7 @@ https://raw.githubusercontent.com/1316584746/M-Market/HEAD/catalog/index.json
 | **上下文洞察**（`context-insight`） | 读 M-Harness 的 trace：洞察总览，以及单个会话的分步上下文（统计、Token / 耗时拆分、当前上下文、时间线、上下文浏览器、事件、文件、命令；续接的 Cursor 运行合成一个对话） | `context_runs` `context_stats` |
 | **billion-context**（`billion-context`） | 管理 [billion-context](https://github.com/ranxianglei/billion-context) 压缩代理：安装 / 启动 / 停止，换算各模型提供方的代理地址 | — |
 | **DSH-better-sidebar**（`better-sidebar`） | 文件树、查看 / 编辑（语法高亮、Markdown 预览）、文件名和内容搜索、Git 状态 / diff / 暂存、Git Graph 和提交详情、命令面板（一次跑一条命令，无 PTY） | — |
-| **Grafana**（`grafana`） | 只读连接你自己的 Grafana：组织与健康状态、正在触发的告警、仪表盘搜索和面板列表 | `grafana_status` `grafana_alerts` `grafana_dashboards` `grafana_dashboard` |
+| **Grafana**（`grafana`） | 只读连接你自己的 Grafana：组织与健康状态、正在触发的告警、按文件夹浏览仪表盘并直接看面板数据 | `grafana_status` `grafana_alerts` `grafana_dashboards` `grafana_dashboard` |
 | **modsearch**（`modsearch`） | 给 AI 联网搜索和读网页：Firecrawl / Keenable / You.com 免注册可用，Tavily / Exa 填 key 后加入；多引擎自动故障转移、多 key 轮换、配额冷却、内网防护；长页面分段读取 | `web_search` `x_search` `read_page` `modsearch_doctor` |
 | **AgentTeams**（`agent-teams`） | 多 Agent 团队协作：AI 当队长，组好带依赖的任务和持久成员；批准后成员自动领任务、互发消息，页面里看进度、任务依赖图、成员实时动态，并逐条确认成员的写文件 / 执行命令；可给任务加质量门（合同、完成证据、评审不过自动修复 + 复审） | 14 个 `agent_teams_*`（`create` `approve` `edit_plan` `add_member` `remove_member` `create_task` `reassign_task` `claim_task` `update_task` `amend_task` `send_message` `status` `resume` `delete`） |
 
@@ -114,7 +114,7 @@ node scripts/dev-ui.mjs github  # 在浏览器里调某个插件的界面（换�
 - billion-context：只是管理器，不含它的代码。使用它须遵守其许可证的「产品出处标注」条款，插件界面底部和 `NOTICE.md` 已标注。
 - DSH-better-sidebar：名称沿用 dsh market 里的 [DSH-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar)（MIT），产品形态参考它，代码重新编写。**没有**终端、侧边对话、任务页（子代理拓扑、后台任务）、按会话独立的布局和 `ctx.betterSidebar` 扩展服务：这些依赖 DSH 的网页、会话和终端服务，M-Harness 的插件宿主没有。命令面板是「一次跑一条命令」的简化版，没有 PTY，跑不了需要交互的全屏程序（所以 manifest 多声明了 `process.exec` 权限）。
 - GitHub：直接调 GitHub REST API。
-- Grafana：只调用用户自己的 Grafana HTTP API（组织、告警、仪表盘、注释），只读。不含 Grafana 的代码；Grafana 本体是 AGPL-3.0。
+- Grafana：只调用用户自己的 Grafana HTTP API（组织、告警、仪表盘、注释，以及面板自己的数据查询 `POST /api/ds/query`），只读，不写入任何东西。不含 Grafana 的代码；Grafana 本体是 AGPL-3.0。
 
 ## 许可
 

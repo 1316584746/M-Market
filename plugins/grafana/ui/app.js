@@ -3,7 +3,7 @@
   var api = window.dbxPlugin;
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
-  var call = function (m, p) { return api.invoke(m, p || {}, { timeoutMs: 30000 }); };
+  var call = function (m, p, ms) { return api.invoke(m, p || {}, { timeoutMs: ms || 30000 }); };
   var S = { tab: "home", status: null, query: "", detail: null, seq: 0, mode: "" };
 
   var STATE = { active: "触发中", alerting: "触发中", pending: "待定", suppressed: "已抑制", paused: "已暂停", ok: "正常", no_data: "无数据" };
@@ -95,33 +95,8 @@
     }).catch(function (e) { if (n === S.seq && $("alist")) $("alist").innerHTML = '<div class="warn">' + esc(e.message || String(e)) + "</div>"; });
   }
 
-  function renderDash() {
-    if (S.detail) {
-      var d = S.detail;
-      $("view").innerHTML =
-        '<button class="dbx-btn back" data-act="back" type="button">返回列表</button>' +
-        "<h2>" + esc(d.title) + "</h2>" +
-        '<p class="hint">' + esc(d.folder || "无文件夹") + "</p>" +
-        '<p class="url">' + esc(d.url) + "</p>" +
-        (d.panels.length ? '<div class="list">' + d.panels.map(function (p) {
-          return '<div class="li"><span class="badge">' + esc(p.type || "panel") + '</span><div class="main"><div class="t">' + esc(p.title) + "</div></div></div>";
-        }).join("") + "</div>" : '<div class="empty">这个仪表盘没有面板。</div>');
-      return;
-    }
-    $("view").innerHTML =
-      '<h2>仪表盘</h2>' +
-      '<div class="row" style="margin-bottom:8px"><input class="dbx-input" id="q" placeholder="按标题搜索" value="' + esc(S.query) + '" /><button class="dbx-btn" data-act="search" type="button">搜索</button></div>' +
-      '<div id="dlist"><span class="hint">加载中…</span></div>';
-    var n = S.seq;
-    call("gf/dashboards", { query: S.query }).then(function (r) {
-      if (n !== S.seq || S.tab !== "dash" || S.detail) return;
-      var items = r.items || [];
-      $("dlist").innerHTML = items.length ? '<div class="list">' + items.map(function (d) {
-        return '<div class="li click" data-act="open-dash" data-uid="' + esc(d.uid) + '"><div class="main"><div class="t">' + esc(d.title) + "</div>" +
-          '<div class="s">' + esc(d.folder || "无文件夹") + (d.tags.length ? " · " + esc(d.tags.join(", ")) : "") + "</div></div></div>";
-      }).join("") + "</div>" : '<div class="empty">没有匹配的仪表盘。</div>';
-    }).catch(function (e) { if (n === S.seq && $("dlist")) $("dlist").innerHTML = '<div class="warn">' + esc(e.message || String(e)) + "</div>"; });
-  }
+  var GD = window.GfDash.create({ $: $, esc: esc, call: call });
+  function renderDash() { GD.render(); }
 
   function render() {
     S.seq++;
@@ -145,10 +120,9 @@
     var t = e.target.getAttribute && e.target.getAttribute("data-t");
     if (!t) return;
     S.tab = t;
-    if (t !== "dash") S.detail = null;
     render();
   });
-  $("refresh").addEventListener("click", function () { S.detail = null; reload(); });
+  $("refresh").addEventListener("click", function () { if (S.tab === "dash" && GD.active()) GD.reload(); else { GD.reset(); reload(); } });
   $("view").addEventListener("click", function (e) {
     var el = e.target.closest && e.target.closest("[data-act]");
     if (!el) return;
@@ -166,13 +140,10 @@
     }
     else if (act === "mode") { S.mode = el.getAttribute("data-mode"); renderConn(); }
     else if (act === "disconnect") doDisconnect();
-    else if (act === "search") doSearch();
-    else if (act === "back") { S.detail = null; render(); }
-    else if (act === "open-dash") openDash(el.getAttribute("data-uid"));
+    else if (S.tab === "dash") GD.click(act, el);
   });
   $("view").addEventListener("keydown", function (e) {
     if (e.key !== "Enter") return;
-    if (e.target.id === "q") doSearch();
     if (e.target.id === "url" || e.target.id === "token" || e.target.id === "username" || e.target.id === "password") doConnect();
   });
 
@@ -184,28 +155,12 @@
     call("gf/connect", p).then(function (s) {
       S.status = s;
       S.tab = "home";
-      S.detail = null;
+      GD.reset();
       render();
     }).catch(function (e) { var box = $("connerr"); if (box) box.textContent = e.message || String(e); });
   }
   function doDisconnect() {
-    call("gf/disconnect").then(function (s) { S.status = s; S.detail = null; S.tab = "conn"; render(); }).catch(function (e) { var box = $("connerr"); if (box) box.textContent = e.message || String(e); });
+    call("gf/disconnect").then(function (s) { S.status = s; GD.reset(); S.tab = "conn"; render(); }).catch(function (e) { var box = $("connerr"); if (box) box.textContent = e.message || String(e); });
   }
-  function doSearch() {
-    S.query = $("q") ? $("q").value.trim() : "";
-    S.detail = null;
-    render();
-  }
-  function openDash(uid) {
-    var n = ++S.seq;
-    $("view").innerHTML = '<span class="hint">加载中…</span>';
-    call("gf/dashboard", { uid: uid }).then(function (d) {
-      if (n !== S.seq) return;
-      S.detail = d;
-      S.tab = "dash";
-      render();
-    }).catch(function (e) { if (n === S.seq) $("view").innerHTML = '<div class="warn">' + esc(e.message || String(e)) + "</div>"; });
-  }
-
   api.ready.then(reload);
 })();

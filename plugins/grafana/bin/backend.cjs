@@ -3,9 +3,10 @@
  * Grafana 只读控制台：连接用户自己的 Grafana，查看组织 / 健康、告警、仪表盘和注释。
  * 登录方式二选一：服务账号令牌，或者账号 + 密码（没有权限建令牌时用，走 HTTP Basic）。
  * 令牌 / 密码只存在插件数据目录里，不回传给界面，也不写进工具结果。
- * 不跟随重定向，避免把令牌送到别的主机。不会修改告警规则或仪表盘。
+ * 不跟随重定向，避免把令牌送到别的主机。不会修改告警规则或仪表盘；查看面板数据时只会 POST /api/ds/query（执行面板自己的查询）。
  */
 const { serve, settings } = require("./rpc.cjs");
+const panels = require("./panels.cjs");
 
 const VERSION = require("../manifest.json").version;
 const cfg = settings();
@@ -113,9 +114,9 @@ function nonJson(res, text) {
   return "Grafana 返回的不是 JSON：HTTP " + res.status + (ct ? "，" + ct : "") + (title ? "，页面标题「" + title + "」" : "") + (server ? "，服务器 " + server : "") + "。" + why;
 }
 
-async function readJson(res) {
+async function readJson(res, max = MAX_BODY) {
   const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_BODY) throw new Error("Grafana 返回的内容太大");
+  if (buf.length > max) throw new Error("Grafana 返回的内容太大");
   const text = buf.toString("utf8");
   if (!text) return null;
   try {
@@ -125,23 +126,27 @@ async function readJson(res) {
   }
 }
 
-async function call(base, k, pathname, query) {
+async function call(base, k, pathname, query, opts = {}) {
   if (!k) throw new Error("还没有连接：先到「连接」里填写地址和令牌（或账号密码）");
   const u = apiUrl(base, pathname, query);
   let res;
   try {
+    const headers = { accept: "application/json", authorization: authHeader(k), "user-agent": "m-market-grafana/" + VERSION };
+    if (opts.body !== undefined) headers["content-type"] = "application/json";
     res = await fetch(u, {
-      headers: { accept: "application/json", authorization: authHeader(k), "user-agent": "m-market-grafana/" + VERSION },
+      method: opts.body !== undefined ? "POST" : "GET",
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       redirect: "manual",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(opts.timeout || 15000),
     });
   } catch (e) {
     const name = e && e.name;
     throw new Error(name === "TimeoutError" || name === "AbortError" ? "连接 Grafana 超时" : "连不上 Grafana，请检查地址是否可达");
   }
   if (res.status >= 300 && res.status < 400) throw new Error("Grafana 返回了重定向，已拒绝跟随，避免把令牌 / 密码送到别的地址");
-  const data = await readJson(res);
-  if (!res.ok) throw httpError(res.status, data, pathname, k.kind === "token" ? k.token : k.password, k.kind);
+  const data = await readJson(res, opts.maxBody || MAX_BODY);
+  if (!res.ok && !(opts.keepResults && data && typeof data === "object" && data.results)) throw httpError(res.status, data, pathname, k.kind === "token" ? k.token : k.password, k.kind);
   return data;
 }
 
@@ -151,7 +156,7 @@ function savedBase() {
   return checkBase(url);
 }
 
-const authed = (pathname, query) => call(savedBase(), cred(), pathname, query);
+const authed = (pathname, query, opts) => call(savedBase(), cred(), pathname, query, opts);
 
 function shape(org, health, url, k) {
   return {
@@ -298,6 +303,137 @@ async function dashboard({ uid } = {}) {
   };
 }
 
+// ───────── 文件夹树 / 仪表盘视图 / 面板数据 ─────────
+
+/** 全部文件夹和仪表盘（一次取回，界面里自己搭树、搜索） */
+async function tree() {
+  const data = await authed("/api/search", { limit: 5000 });
+  if (!Array.isArray(data)) throw new Error("Grafana 返回的仪表盘列表无法识别");
+  const folders = [];
+  const dashboards = [];
+  for (const x of data) {
+    if (!x || !x.uid) continue;
+    if (x.type === "dash-folder") folders.push({ uid: String(x.uid), title: String(x.title || "（无标题）"), parent: String(x.folderUid || "") });
+    else if (x.type === "dash-db") dashboards.push({ uid: String(x.uid), title: String(x.title || "（无标题）"), folder: String(x.folderUid || ""), folderTitle: String(x.folderTitle || ""), tags: Array.isArray(x.tags) ? x.tags.slice(0, 12).map(String) : [], starred: !!x.isStarred });
+  }
+  return { folders, dashboards, truncated: data.length >= 5000 };
+}
+
+const DASH_TTL = 15000;
+const dashCache = new Map();
+async function dashJson(uid) {
+  const id = uidOf(uid);
+  const key = savedBase() + "|" + id;
+  const hit = dashCache.get(key);
+  if (hit && Date.now() - hit.at < DASH_TTL) return hit.data;
+  const data = await authed("/api/dashboards/uid/" + id);
+  if (!data || !data.dashboard || typeof data.dashboard !== "object") throw new Error("Grafana 没有返回这个仪表盘");
+  if (dashCache.size > 20) dashCache.clear();
+  dashCache.set(key, { at: Date.now(), data });
+  return data;
+}
+
+let dsCache = { at: 0, base: "", list: [] };
+async function datasourceList() {
+  const base = savedBase();
+  if (dsCache.base === base && dsCache.list.length && Date.now() - dsCache.at < 300000) return dsCache.list;
+  let list = [];
+  try {
+    list = panels.datasourcesFromSettings(await authed("/api/frontend/settings"));
+  } catch {
+    list = [];
+  }
+  if (!list.length) {
+    try {
+      list = panels.datasourcesFromList(await authed("/api/datasources"));
+    } catch {
+      list = [];
+    }
+  }
+  dsCache = { at: Date.now(), base, list };
+  return list;
+}
+
+function cleanVars(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw).slice(0, 60)) {
+    if (!/^\w{1,64}$/.test(k)) continue;
+    if (Array.isArray(v)) out[k] = v.slice(0, 300).map(x => String(x).slice(0, 300));
+    else if (typeof v === "string" || typeof v === "number") out[k] = String(v).slice(0, 300);
+  }
+  return out;
+}
+
+async function dashView({ uid, vars } = {}) {
+  const data = await dashJson(uid);
+  const dash = data.dashboard;
+  const vmap = panels.buildVars(dash, cleanVars(vars));
+  const time = dash.time && typeof dash.time === "object" ? { from: String(dash.time.from || "now-6h"), to: String(dash.time.to || "now") } : { from: "now-6h", to: "now" };
+  return {
+    uid: String(dash.uid || uid),
+    title: String(dash.title || "（无标题）"),
+    folder: data.meta && data.meta.folderTitle ? String(data.meta.folderTitle) : "",
+    url: dashUrl({ uid: dash.uid || uid, url: data.meta && data.meta.url }),
+    time,
+    refresh: String(dash.refresh || ""),
+    vars: panels.varsOf(dash, vmap),
+    rows: panels.layoutOf(dash, vmap),
+  };
+}
+
+const REL_TIME = /^(now(-\d+[smhdwMy])?(\/[dwMy])?|\d{10,13})$/;
+const cleanTime = (v, dflt) => (REL_TIME.test(String(v || "").trim()) ? String(v).trim() : dflt);
+
+/** 跑一个面板自己的查询（只读：POST /api/ds/query），整理成序列 / 表格 */
+async function panelData({ uid, panelId, from, to, vars } = {}) {
+  const data = await dashJson(uid);
+  const dash = data.dashboard;
+  const panel = panels.findPanel(dash.panels, panelId);
+  if (!panel) throw new Error("找不到这个面板");
+  if (panel.libraryPanel && panel.libraryPanel.uid && !(panel.targets || []).length) throw new Error("库面板（Library panel）暂不支持查看数据");
+  const f = cleanTime(from, "now-3h");
+  const t = cleanTime(to, "now");
+  const vmap = panels.buildVars(dash, cleanVars(vars));
+  const list = await datasourceList();
+  let src = panel;
+  let ds = panels.pickDatasource(panel.datasource, list, vmap);
+  if (ds && ds.special === "dashboard") {
+    const ref = panel.targets && panel.targets[0] && panel.targets[0].panelId;
+    src = panels.findPanel(dash.panels, ref);
+    if (!src) throw new Error("这个面板引用的另一个面板（-- Dashboard --）找不到");
+    ds = panels.pickDatasource(src.datasource, list, vmap);
+  }
+  const targets = (src.targets || []).filter(x => x && typeof x === "object" && !x.hide);
+  if (!targets.length) return { series: [], tables: [], errors: [], truncated: false };
+  const mdp = Math.max(50, Math.min(Number(src.maxDataPoints) || 600, 1500));
+  const intervalMs = panels.intervalFor(panels.rangeMs(f, t), mdp);
+  const queries = [];
+  const refTargets = {};
+  const errors = [];
+  targets.slice(0, 30).forEach((tg, i) => {
+    const refId = String(tg.refId || String.fromCharCode(65 + (i % 26)));
+    const tds = tg.datasource ? panels.pickDatasource(tg.datasource, list, vmap) : ds;
+    if (!tds || tds.special || !tds.uid) {
+      errors.push(refId + "：" + (tds && tds.special ? "这种数据源（" + tds.uid + "）暂不支持查看" : "找不到数据源"));
+      return;
+    }
+    const q = panels.deepSubstitute(tg, vmap, tds.type);
+    delete q.hide;
+    q.refId = refId;
+    q.datasource = { uid: tds.uid, type: tds.type || undefined };
+    q.intervalMs = intervalMs;
+    q.maxDataPoints = mdp;
+    queries.push(q);
+    refTargets[refId] = q;
+  });
+  if (!queries.length) return { series: [], tables: [], errors, truncated: false };
+  const res = await authed("/api/ds/query", {}, { body: { queries, from: f, to: t }, timeout: 40000, maxBody: 12 * 1024 * 1024, keepResults: true });
+  const out = panels.parseResults(res && res.results, refTargets);
+  out.errors = errors.concat(out.errors).map(e => scrub(e).slice(0, 400));
+  return out;
+}
+
 const STATE_RANK = { active: 0, alerting: 0, pending: 1, no_data: 2, suppressed: 3, paused: 4, ok: 5 };
 
 function normAlert(a) {
@@ -357,6 +493,9 @@ serve({
     "gf/disconnect": async () => disconnect(),
     "gf/dashboards": async p => dashboards(p || {}),
     "gf/dashboard": async p => dashboard(p || {}),
+    "gf/tree": async () => tree(),
+    "gf/dash/view": async p => dashView(p || {}),
+    "gf/panel": async p => panelData(p || {}),
     "gf/alerts": async () => alerts(),
     "gf/annotations": async () => annotations(),
   },

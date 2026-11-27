@@ -8,6 +8,7 @@ import path from "node:path";
 import { launch, ROOT } from "../test/helpers.mjs";
 import { TOKEN, startMockGithub } from "../test/mock-github.mjs";
 import { seedTraces } from "../test/mock-traces.mjs";
+import { PASS, startMockGrafana, USER } from "../test/mock-grafana.mjs";
 
 const id = process.argv[2];
 if (!id) {
@@ -55,10 +56,19 @@ if (id === "github") {
   console.log(`假 GitHub API：${mock.base}\n登录用的令牌：${TOKEN}`);
 }
 
+let grafanaMock = null;
+if (id === "grafana") {
+  grafanaMock = await startMockGrafana();
+  cleanups.push(grafanaMock.close);
+  console.log(`假 Grafana：${grafanaMock.base}（账号 ${USER} / 密码 ${PASS}）`);
+}
+
 if (id === "context-insight" && !process.env.DEV_HOME) console.log(`假 trace：${seedTraces(home)}`);
 
 const plug = launch(id, { home, env });
 await plug.init();
+
+if (grafanaMock) await plug.call("gf/connect", { url: grafanaMock.base, username: USER, password: PASS });
 
 if (id === "agent-teams") {
   // 假模型 + 一个跑到「等待确认」的团队 + 一个待批准的团队，方便看界面
