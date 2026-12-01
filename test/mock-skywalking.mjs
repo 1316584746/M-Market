@@ -1,0 +1,91 @@
+// 假的 SkyWalking OAP：只实现插件用到的那几个 GraphQL 查询，前面带一层 HTTP Basic 网关（像 nginx 的 auth_basic）。
+// 测试和 `node scripts/dev-ui.mjs skywalking` 共用。账号 admin / 密码 pw。
+import http from "node:http";
+
+export const USER = "admin";
+export const PASS = "pw";
+
+const SERVICES = [
+  { id: Buffer.from("ca-studio").toString("base64") + ".1", name: "ca-studio", group: "", shortName: "ca-studio", normal: true, layers: ["GENERAL"] },
+  { id: Buffer.from("wk-crm").toString("base64") + ".1", name: "wk-crm", group: "", shortName: "wk-crm", normal: true, layers: ["GENERAL"] },
+  { id: Buffer.from("mysql:3306").toString("base64") + ".0", name: "mysql:3306", group: "", shortName: "mysql:3306", normal: false, layers: ["VIRTUAL_DATABASE"] },
+];
+
+/** 按步长数点数：和插件那边的 start / end 格式对得上（时区 +0800） */
+function pointsFor(start, end, step) {
+  const parse = s => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2})(\d{2})?)?$/.exec(s);
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) - 8 * 3600000;
+  };
+  const size = step === "DAY" ? 86400000 : step === "HOUR" ? 3600000 : 60000;
+  return Math.floor((parse(end) - parse(start)) / size) + 1;
+}
+
+const SPANS = [
+  { traceId: "t1", segmentId: "seg-a", spanId: 0, parentSpanId: -1, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000000, endTime: 1000480, endpointName: "POST:/api/promote/run", type: "Entry", peer: "", component: "SpringMVC", isError: false, layer: "GENERAL", tags: [{ key: "http.method", value: "POST" }, { key: "url", value: "http://x/api/promote/run" }], logs: [] },
+  { traceId: "t1", segmentId: "seg-a", spanId: 1, parentSpanId: 0, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000020, endTime: 1000300, endpointName: "Mysql/JDBC/PreparedStatement/execute", type: "Exit", peer: "mysql:3306", component: "mysql-connector-java", isError: false, layer: "Database", tags: [{ key: "db.type", value: "Mysql" }, { key: "db.statement", value: "select * from t where id=?" }], logs: [] },
+  { traceId: "t1", segmentId: "seg-a", spanId: 2, parentSpanId: 0, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000310, endTime: 1000470, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", isError: true, layer: "Http", tags: [{ key: "http.status_code", value: "500" }], logs: [{ time: 1000460, data: [{ key: "message", value: "Read timed out" }] }] },
+  { traceId: "t1", segmentId: "seg-b", spanId: 0, parentSpanId: -1, refs: [{ type: "CROSS_PROCESS", parentSegmentId: "seg-a", parentSpanId: 2 }], serviceCode: "wk-crm", serviceInstanceName: "wk-crm-1@10.0.0.2", startTime: 1000320, endTime: 1000440, endpointName: "GET:/crm/student", type: "Entry", peer: "", component: "SpringMVC", isError: true, layer: "GENERAL", tags: [], logs: [] },
+];
+
+export async function startMockSkywalking() {
+  const queries = [];
+  let mode = "ok";
+  const server = http.createServer((req, res) => {
+    const send = (code, body, headers = {}) => {
+      res.writeHead(code, { "content-type": "application/json", ...headers });
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
+    };
+    const u = new URL(req.url, "http://127.0.0.1");
+    if (u.pathname === "/__mode") {
+      mode = u.searchParams.get("m") || "ok";
+      return send(204, "");
+    }
+    const prefix = u.pathname.startsWith("/sw/") ? "/sw" : "";
+    const p = u.pathname.slice(prefix.length);
+    const ok = `Basic ${Buffer.from(`${USER}:${PASS}`).toString("base64")}`;
+    if (req.headers.authorization !== ok) return send(401, "<html><head><title>401 Authorization Required</title></head></html>", { "content-type": "text/html", "www-authenticate": 'Basic realm="Please input password"', server: "openresty" });
+    if (mode === "redirect") return send(302, "", { location: "http://127.0.0.1:9/steal" });
+    if (p !== "/graphql" || req.method !== "POST") return send(404, { message: "not found" });
+    let raw = "";
+    req.on("data", d => (raw += d));
+    req.on("end", () => {
+      const query = String(JSON.parse(raw || "{}").query || "");
+      queries.push(query);
+      const data = {};
+      const errors = [];
+      if (/\bversion\b/.test(query)) data.version = "10.1.0";
+      if (/getTimeInfo/.test(query)) data.getTimeInfo = { timezone: "+0800" };
+      if (/listServices/.test(query)) data.listServices = SERVICES;
+      const dm = /duration: \{ start: "([^"]+)", end: "([^"]+)", step: (\w+) \}/.exec(query) || /queryDuration: \{ start: "([^"]+)", end: "([^"]+)", step: (\w+) \}/.exec(query);
+      const n = dm ? pointsFor(dm[1], dm[2], dm[3]) : 0;
+      if (/readMetricsValues/.test(query)) {
+        const name = /name: "([^"]+)"/.exec(query)[1];
+        if (name === "service_apdex" && mode === "apdex-fail") errors.push({ message: "Metric service_apdex not found" });
+        if (mode === "no-isEmpty" && /isEmptyValue/.test(query)) errors.push({ message: "Validation error: Field 'isEmptyValue' in type 'KVInt' is undefined" });
+        const base = { service_resp_time: 120, service_cpm: 300, service_sla: 9900, service_apdex: 9500 }[name] ?? 1;
+        const values = Array.from({ length: n }, (_, i) => (i === 2 ? { value: 0, isEmptyValue: true } : { value: Math.round(name === "service_sla" || name === "service_apdex" ? base - (i % 5) * (base / 500) : base + (i % 5) * (base / 20)), isEmptyValue: false }));
+        if (!errors.length) data.readMetricsValues = { values: { values } };
+      }
+      if (/readLabeledMetricsValues/.test(query)) {
+        data.readLabeledMetricsValues = ["0", "1", "2", "3", "4"].map((label, k) => ({ label, values: { values: Array.from({ length: n }, (_, i) => ({ value: 100 * (k + 1) + i })) } }));
+      }
+      if (/sortMetrics/.test(query)) {
+        const name = /name: "([^"]+)"/.exec(query)[1];
+        data.sortMetrics = name === "endpoint_sla" ? [{ name: "POST:/api/promote/run", value: 9100 }, { name: "GET:/health", value: 10000 }] : name === "endpoint_cpm" ? [{ name: "GET:/health", value: 600 }, { name: "POST:/api/promote/run", value: 12 }] : [{ name: "POST:/api/promote/run", value: 480 }, { name: "GET:/health", value: 3 }];
+      }
+      if (/listInstances/.test(query)) data.listInstances = [{ id: "i1", name: "ca-studio-1@10.0.0.1", language: "JAVA", instanceUUID: "u1", attributes: [{ name: "OS Name", value: "Linux" }, { name: "ipv4s", value: "10.0.0.1" }, { name: "JVM Name", value: "17.0.2" }] }];
+      if (/queryBasicTraces/.test(query)) {
+        const err = /traceState: ERROR/.test(query);
+        const all = [{ segmentId: "seg-a", endpointNames: ["POST:/api/promote/run"], duration: 480, start: "1000000", isError: true, traceIds: ["t1"] }, { segmentId: "seg-z", endpointNames: ["GET:/health"], duration: 3, start: "1000900", isError: false, traceIds: ["t2"] }];
+        data.queryBasicTraces = { traces: err ? all.filter(t => t.isError) : all };
+      }
+      if (/queryTrace\(/.test(query)) data.queryTrace = { spans: /"t1"/.test(query) ? SPANS : [] };
+      if (/getAlarm/.test(query)) data.getAlarm = { total: 1, msgs: [{ startTime: 1000000, scope: "Service", name: "ca-studio 响应时间过高", message: "Response time of service ca-studio is more than 1000ms in 2 minutes of last 10 minutes", tags: [{ key: "level", value: "WARNING" }] }] };
+      if (errors.length) return send(200, { errors, data: null });
+      send(200, { data });
+    });
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  return { base: `http://127.0.0.1:${server.address().port}`, queries, close: () => server.close(), setMode: m => (mode = m) };
+}

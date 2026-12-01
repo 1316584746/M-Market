@@ -1,0 +1,38 @@
+{
+  "id": "service-health",
+  "name": "服务健康检查",
+  "version": "0.1.0",
+  "description": "给一个服务做细致的体检：可用性、错误、性能、资源、依赖、配置、代码、可观测性 8 个维度，数据来自服务自己的健康端点 / Actuator、SkyWalking、Nacos 和本地源码目录（都可以选填）。每个问题都给出位置（文件:行 / 接口 / SQL / 配置）、证据、原因、一步步的修改方案和改前改后代码；优化点会写清楚预期收益和推算依据。服务可以直接从你登记的代码仓库里选（可搜索）；每次检查都会生成一份检查报告（HTML / Markdown，可打印、可发给别人）。除了写报告文件，全部只读，不会改动任何服务、配置或代码；账号密码只保存在本机，报告里的密钥会被隐藏。",
+  "publisher": "M-Market",
+  "license": "MIT",
+  "homepage": "https://github.com/1316584746/M-Market",
+  "icon": "assets/icon.svg",
+  "permissions": ["fs.read", "fs.write", "net.connect:https", "net.connect:http"],
+  "entrypoints": {
+    "backend": { "executable": "bin/backend.cjs" },
+    "ui": { "root": "ui", "entry": "ui/index.html" }
+  },
+  "contributions": [
+    { "type": "workbench", "icon": "assets/icon.svg", "label": "服务健康检查" },
+    {
+      "type": "mcp",
+      "tools": {
+        "service_health_targets": { "description": "列出已经配置的检查目标（名称和接入了哪些数据源）" },
+        "service_health_services": { "description": "列出代码仓库里的服务（可按关键字过滤），服务名可直接用来检查" },
+        "service_health_run": { "description": "对一个服务做一次完整体检，返回评分、各维度结论和问题清单（含位置、原因、修改步骤、预期收益），并生成检查报告文件（HTML + Markdown）" },
+        "service_health_last": { "description": "查看一个目标最近一次的体检结果和分数趋势（不重新检查）" }
+      }
+    }
+  ],
+  "localizations": {
+    "zh-CN": {
+      "name": "服务健康检查",
+      "description": "给一个服务做细致的体检：可用性、错误、性能、资源、依赖、配置、代码、可观测性 8 个维度，数据来自服务自己的健康端点 / Actuator、SkyWalking、Nacos 和本地源码目录（都可以选填）。每个问题都给出位置（文件:行 / 接口 / SQL / 配置）、证据、原因、一步步的修改方案和改前改后代码；优化点会写清楚预期收益和推算依据。服务可以直接从你登记的代码仓库里选（可搜索）；每次检查都会生成一份检查报告（HTML / Markdown，可打印、可发给别人）。除了写报告文件，全部只读，不会改动任何服务、配置或代码；账号密码只保存在本机，报告里的密钥会被隐藏。"
+    },
+    "en": {
+      "name": "Service Health Check",
+      "description": "A thorough health check for one service across 8 dimensions: availability, errors, performance, resources, dependencies, config, code and observability. Data comes from the service's own health endpoint / Actuator, SkyWalking, Nacos and a local source directory (all optional). Every finding includes where it is (file:line / endpoint / SQL / config), evidence, cause, step-by-step fix and before/after code; optimizations state the expected benefit and how it was estimated. Read-only: nothing is changed; credentials stay on this machine and secrets are masked in reports."
+    }
+  },
+  "tags": ["health", "diagnostics", "skywalking", "nacos", "code-review"]
+}

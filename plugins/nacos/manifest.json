@@ -1,0 +1,42 @@
+{
+  "id": "nacos",
+  "name": "Nacos",
+  "version": "0.1.0",
+  "description": "连接你自己的 Nacos（1.x / 2.x），提供和网页一样的功能：命名空间、配置管理（发布 / 对比 / 历史回滚 / 监听查询 / 克隆）、服务和实例（上下线、权重）、集群节点、权限控制。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏配置里的密码和密钥。凭据只保存在本机。",
+  "publisher": "M-Market",
+  "license": "MIT",
+  "homepage": "https://github.com/1316584746/M-Market",
+  "icon": "assets/icon.svg",
+  "permissions": ["net.connect:https", "net.connect:http"],
+  "entrypoints": {
+    "backend": { "executable": "bin/backend.cjs" },
+    "ui": { "root": "ui", "entry": "ui/index.html" }
+  },
+  "contributions": [
+    { "type": "workbench", "icon": "assets/icon.svg", "label": "Nacos" },
+    {
+      "type": "mcp",
+      "tools": {
+        "nacos_status": { "description": "查看 Nacos 是否连得上，以及版本、命名空间、是否只读" },
+        "nacos_namespaces": { "description": "列出命名空间" },
+        "nacos_configs": { "description": "查配置列表（只有名字）" },
+        "nacos_config": { "description": "读取一条配置的内容（密码、密钥类的值会被隐藏）" },
+        "nacos_config_history": { "description": "查一条配置的历史版本" },
+        "nacos_services": { "description": "列出服务" },
+        "nacos_service": { "description": "查看服务详情和实例" },
+        "nacos_cluster": { "description": "查看集群节点" }
+      }
+    }
+  ],
+  "localizations": {
+    "zh-CN": {
+      "name": "Nacos",
+      "description": "连接你自己的 Nacos（1.x / 2.x），提供和网页一样的功能：命名空间、配置管理（发布 / 对比 / 历史回滚 / 监听查询 / 克隆）、服务和实例（上下线、权重）、集群节点、权限控制。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏配置里的密码和密钥。凭据只保存在本机。"
+    },
+    "en": {
+      "name": "Nacos",
+      "description": "Console for your own Nacos (1.x / 2.x) with the same features as the web UI: namespaces, configs (publish / diff / history rollback / listeners / clone), services and instances (online/offline, weight), cluster nodes and access control. Read-only by default; AI tools are always read-only and mask passwords and keys in configs. Credentials stay on this machine."
+    }
+  },
+  "tags": ["nacos", "config", "registry", "service-discovery"]
+}

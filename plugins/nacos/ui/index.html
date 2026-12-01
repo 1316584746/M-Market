@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nacos</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo"></span>Nacos</div>
+  <span class="chip" id="chip">未连接</span>
+  <select id="nssel" title="命名空间" hidden></select>
+  <nav class="tabs" id="tabs">
+    <button type="button" data-t="cfg" class="on">配置</button>
+    <button type="button" data-t="svc">服务</button>
+    <button type="button" data-t="ns">命名空间</button>
+    <button type="button" data-t="cluster">集群</button>
+    <button type="button" data-t="auth">权限</button>
+    <button type="button" data-t="conn">连接</button>
+  </nav>
+  <button class="dbx-btn" id="refresh" type="button">刷新</button>
+</header>
+<main id="view"></main>
+<script src="app.js"></script>
+</body>
+</html>

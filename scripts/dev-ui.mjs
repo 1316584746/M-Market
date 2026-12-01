@@ -9,6 +9,9 @@ import { launch, ROOT } from "../test/helpers.mjs";
 import { TOKEN, startMockGithub } from "../test/mock-github.mjs";
 import { seedTraces } from "../test/mock-traces.mjs";
 import { PASS, startMockGrafana, USER } from "../test/mock-grafana.mjs";
+import { startMockSkywalking, USER as SW_USER, PASS as SW_PASS } from "../test/mock-skywalking.mjs";
+import { startMockNacos, USER as NC_USER, PASS as NC_PASS } from "../test/mock-nacos.mjs";
+import { startMockActuator, startMockHealthSw } from "../test/mock-health.mjs";
 
 const id = process.argv[2];
 if (!id) {
@@ -68,6 +71,50 @@ if (id === "context-insight" && !process.env.DEV_HOME) console.log(`假 trace：
 const plug = launch(id, { home, env });
 await plug.init();
 
+let swMock = null;
+if (id === "skywalking") {
+  swMock = await startMockSkywalking();
+  cleanups.push(swMock.close);
+  console.log(`假 SkyWalking：${swMock.base}（账号 ${SW_USER} / 密码 ${SW_PASS}）`);
+}
+
+let ncMock = null;
+if (id === "nacos") {
+  ncMock = await startMockNacos();
+  cleanups.push(ncMock.close);
+  console.log(`假 Nacos：${ncMock.base}/nacos（账号 ${NC_USER} / 密码 ${NC_PASS}）`);
+}
+
+if (id === "service-health") {
+  // 假服务 + 假 SkyWalking + 假 Nacos + 示例代码目录；先用不同状态跑几次，让趋势图有点
+  const act = await startMockActuator();
+  const sw = await startMockHealthSw();
+  const nc = await startMockNacos();
+  cleanups.push(act.close, sw.close, nc.close);
+  // 假的「已登记代码仓库」：写进假家目录的 harness.config.json，切换服务时可以搜索
+  const fx = n => path.join(ROOT, "test", "fixtures", n);
+  const empty = n => fs.mkdirSync(path.join(home, "repos", n), { recursive: true }) || path.join(home, "repos", n);
+  fs.writeFileSync(path.join(home, "harness.config.json"), JSON.stringify({ repos: { "ca-studio": { path: fx("health-sample") }, "wk-crm": { path: fx("health-multi") }, "stu-center": { path: empty("stu-center") }, "benefits-center": { path: empty("benefits-center") }, "rs-gateway": { path: empty("rs-gateway") } } }));
+  await plug.call("sh/saveDefaults", { sw: { url: sw.base }, nacos: { url: nc.base, user: NC_USER, password: NC_PASS, dataIds: "app.yml" }, reportDir: path.join(home, "reports-out") });
+  const items = (await plug.call("sh/services")).items;
+  const adopted = await plug.call("sh/adopt", { key: items.find(i => i.service === "ca-studio").key });
+  const { target } = await plug.call("sh/save", { target: { id: adopted.target.id, name: "ca-studio", service: "ca-studio", http: { url: act.base }, code: { dir: fx("health-sample") } } });
+  if (process.env.DEV_RUN !== "0") {
+    for (const mode of ["down", "noMetrics", "ok"]) {
+      act.setMode(mode);
+      const { jobId } = await plug.call("sh/run", { id: target.id });
+      for (;;) {
+        const j = await plug.call("sh/job", { jobId });
+        if (j.state !== "running") break;
+        await new Promise(r => setTimeout(r, 200));
+      }
+    }
+  }
+  console.log(`假服务：${act.base}\n假 SkyWalking：${sw.base}\n假 Nacos：${nc.base}/nacos（账号 ${NC_USER} / 密码 ${NC_PASS}）`);
+}
+
+if (ncMock) await plug.call("nc/connect", { url: ncMock.base + "/nacos/#/configurationManagement?namespace=", username: NC_USER, password: NC_PASS, writable: process.env.DEV_WRITABLE === "1" });
+if (swMock) await plug.call("sw/connect", { url: swMock.base + "/dashboard/GENERAL/Service/Y2Etc3R1ZGlv.1/General-Service", mode: "basic", username: SW_USER, password: SW_PASS });
 if (grafanaMock) await plug.call("gf/connect", { url: grafanaMock.base, username: USER, password: PASS });
 
 if (id === "agent-teams") {

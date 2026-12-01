@@ -1,0 +1,41 @@
+{
+  "id": "skywalking",
+  "name": "SkyWalking",
+  "version": "0.1.0",
+  "description": "只读连接你自己的 Apache SkyWalking：服务的响应时间 / 吞吐 / 成功率 / Apdex / 百分位，端点排行、实例、链路（含调用树）和告警。可直接粘贴 SkyWalking 的仪表盘地址；前面有网关账号密码也能用，凭据只保存在本机。",
+  "publisher": "M-Market",
+  "license": "MIT",
+  "homepage": "https://github.com/1316584746/M-Market",
+  "icon": "assets/icon.svg",
+  "permissions": ["net.connect:https", "net.connect:http"],
+  "entrypoints": {
+    "backend": { "executable": "bin/backend.cjs" },
+    "ui": { "root": "ui", "entry": "ui/index.html" }
+  },
+  "contributions": [
+    { "type": "workbench", "icon": "assets/icon.svg", "label": "SkyWalking" },
+    {
+      "type": "mcp",
+      "tools": {
+        "skywalking_status": { "description": "查看 SkyWalking 是否连得上，以及版本、时区、默认服务" },
+        "skywalking_services": { "description": "列出服务" },
+        "skywalking_service_metrics": { "description": "查看服务的响应时间、吞吐、成功率、Apdex、百分位" },
+        "skywalking_endpoints": { "description": "端点排行：最慢、请求量最高、成功率最低" },
+        "skywalking_traces": { "description": "查链路列表（可只看出错 / 按耗时排序）" },
+        "skywalking_trace": { "description": "查看一条链路的调用树" },
+        "skywalking_alarms": { "description": "查看告警" }
+      }
+    }
+  ],
+  "localizations": {
+    "zh-CN": {
+      "name": "SkyWalking",
+      "description": "只读连接你自己的 Apache SkyWalking：服务的响应时间 / 吞吐 / 成功率 / Apdex / 百分位，端点排行、实例、链路（含调用树）和告警。可直接粘贴 SkyWalking 的仪表盘地址；前面有网关账号密码也能用，凭据只保存在本机。"
+    },
+    "en": {
+      "name": "SkyWalking",
+      "description": "Read-only console for your own Apache SkyWalking: service response time / throughput / success rate / Apdex / percentiles, endpoint rankings, instances, traces (with call tree) and alarms. Paste a SkyWalking dashboard URL; works behind a gateway with account + password. Credentials stay on this machine."
+    }
+  },
+  "tags": ["skywalking", "apm", "tracing", "monitoring"]
+}

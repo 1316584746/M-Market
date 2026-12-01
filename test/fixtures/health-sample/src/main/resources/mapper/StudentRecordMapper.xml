@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.demo.StudentRecordMapper">
+    <select id="selectByStudent" resultType="com.demo.Record">
+        select * from ca_student_record
+        where student_id = #{studentId}
+          and lesson_date >= #{from}
+        order by ${orderBy}
+    </select>
+</mapper>

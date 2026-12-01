@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>服务健康检查</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo"></span>服务健康检查</div>
+  <div class="svc" id="svc">
+    <button type="button" class="svcbtn" id="svcbtn" title="切换服务（来自你登记的代码仓库，可搜索）"><span id="svcname">选择服务</span><span class="car">▾</span></button>
+    <div class="pop" id="pop" hidden>
+      <input class="dbx-input" id="svcq" placeholder="搜索服务名 / 仓库名…" autocomplete="off" />
+      <div class="plist" id="plist"></div>
+      <div class="pfoot"><span class="hint" id="pinfo"></span><button type="button" class="lnk" id="svcref">刷新仓库列表</button></div>
+    </div>
+  </div>
+  <span class="chip" id="chip">还没检查</span>
+  <nav class="tabs" id="tabs">
+    <button type="button" data-t="over" class="on">总览</button>
+    <button type="button" data-t="report">检查报告</button>
+    <button type="button" data-t="find">问题与优化<span class="cnt" id="cnt-find"></span></button>
+    <button type="button" data-t="checks">检查项</button>
+    <button type="button" data-t="targets">目标与设置</button>
+  </nav>
+  <span class="sp"></span>
+  <button class="dbx-btn dbx-btn--primary" id="run" type="button">开始检查</button>
+</header>
+<main id="view"></main>
+<script src="app.js"></script>
+</body>
+</html>

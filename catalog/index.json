@@ -373,6 +373,144 @@
           "description": "Web search and page reading for the AI: several engines with automatic failover, working out of the box with no signup. Multi-key rotation, quota cooldown, private-network guard. A port of liustack/modsearch."
         }
       }
+    },
+    {
+      "id": "nacos",
+      "name": "Nacos",
+      "publisher": "M-Market",
+      "description": "连接你自己的 Nacos（1.x / 2.x），提供和网页一样的功能：命名空间、配置管理（发布 / 对比 / 历史回滚 / 监听查询 / 克隆）、服务和实例（上下线、权重）、集群节点、权限控制。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏配置里的密码和密钥。凭据只保存在本机。",
+      "license": "MIT",
+      "homepage": "https://github.com/1316584746/M-Market",
+      "icon": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/plugins/nacos/assets/icon.svg",
+      "source": "https://github.com/1316584746/M-Market",
+      "tags": [
+        "nacos",
+        "config",
+        "registry",
+        "service-discovery"
+      ],
+      "permissions": [
+        "net.connect:https",
+        "net.connect:http"
+      ],
+      "latestVersion": "0.1.0",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "releasedAt": "2026-12-01",
+          "artifacts": [
+            {
+              "target": "universal",
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/nacos-0.1.0.dbxp",
+              "sha256": "72543b1e2d4d7387113bb626d4a7f9a3afe92574b20e4ea214aa84d6529e4a78",
+              "size": 34543
+            }
+          ]
+        }
+      ],
+      "localizations": {
+        "zh-CN": {
+          "name": "Nacos",
+          "description": "连接你自己的 Nacos（1.x / 2.x），提供和网页一样的功能：命名空间、配置管理（发布 / 对比 / 历史回滚 / 监听查询 / 克隆）、服务和实例（上下线、权重）、集群节点、权限控制。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏配置里的密码和密钥。凭据只保存在本机。"
+        },
+        "en": {
+          "name": "Nacos",
+          "description": "Console for your own Nacos (1.x / 2.x) with the same features as the web UI: namespaces, configs (publish / diff / history rollback / listeners / clone), services and instances (online/offline, weight), cluster nodes and access control. Read-only by default; AI tools are always read-only and mask passwords and keys in configs. Credentials stay on this machine."
+        }
+      }
+    },
+    {
+      "id": "service-health",
+      "name": "服务健康检查",
+      "publisher": "M-Market",
+      "description": "给一个服务做细致的体检：可用性、错误、性能、资源、依赖、配置、代码、可观测性 8 个维度，数据来自服务自己的健康端点 / Actuator、SkyWalking、Nacos 和本地源码目录（都可以选填）。每个问题都给出位置（文件:行 / 接口 / SQL / 配置）、证据、原因、一步步的修改方案和改前改后代码；优化点会写清楚预期收益和推算依据。服务可以直接从你登记的代码仓库里选（可搜索）；每次检查都会生成一份检查报告（HTML / Markdown，可打印、可发给别人）。除了写报告文件，全部只读，不会改动任何服务、配置或代码；账号密码只保存在本机，报告里的密钥会被隐藏。",
+      "license": "MIT",
+      "homepage": "https://github.com/1316584746/M-Market",
+      "icon": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/plugins/service-health/assets/icon.svg",
+      "source": "https://github.com/1316584746/M-Market",
+      "tags": [
+        "health",
+        "diagnostics",
+        "skywalking",
+        "nacos",
+        "code-review"
+      ],
+      "permissions": [
+        "fs.read",
+        "fs.write",
+        "net.connect:https",
+        "net.connect:http"
+      ],
+      "latestVersion": "0.1.0",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "releasedAt": "2026-12-01",
+          "artifacts": [
+            {
+              "target": "universal",
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.0.dbxp",
+              "sha256": "64c5c88fca5c3268a85002a955b4f13691edfd7ba302bda1bf82bfa6d93ff242",
+              "size": 102856
+            }
+          ]
+        }
+      ],
+      "localizations": {
+        "zh-CN": {
+          "name": "服务健康检查",
+          "description": "给一个服务做细致的体检：可用性、错误、性能、资源、依赖、配置、代码、可观测性 8 个维度，数据来自服务自己的健康端点 / Actuator、SkyWalking、Nacos 和本地源码目录（都可以选填）。每个问题都给出位置（文件:行 / 接口 / SQL / 配置）、证据、原因、一步步的修改方案和改前改后代码；优化点会写清楚预期收益和推算依据。服务可以直接从你登记的代码仓库里选（可搜索）；每次检查都会生成一份检查报告（HTML / Markdown，可打印、可发给别人）。除了写报告文件，全部只读，不会改动任何服务、配置或代码；账号密码只保存在本机，报告里的密钥会被隐藏。"
+        },
+        "en": {
+          "name": "Service Health Check",
+          "description": "A thorough health check for one service across 8 dimensions: availability, errors, performance, resources, dependencies, config, code and observability. Data comes from the service's own health endpoint / Actuator, SkyWalking, Nacos and a local source directory (all optional). Every finding includes where it is (file:line / endpoint / SQL / config), evidence, cause, step-by-step fix and before/after code; optimizations state the expected benefit and how it was estimated. Read-only: nothing is changed; credentials stay on this machine and secrets are masked in reports."
+        }
+      }
+    },
+    {
+      "id": "skywalking",
+      "name": "SkyWalking",
+      "publisher": "M-Market",
+      "description": "只读连接你自己的 Apache SkyWalking：服务的响应时间 / 吞吐 / 成功率 / Apdex / 百分位，端点排行、实例、链路（含调用树）和告警。可直接粘贴 SkyWalking 的仪表盘地址；前面有网关账号密码也能用，凭据只保存在本机。",
+      "license": "MIT",
+      "homepage": "https://github.com/1316584746/M-Market",
+      "icon": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/plugins/skywalking/assets/icon.svg",
+      "source": "https://github.com/1316584746/M-Market",
+      "tags": [
+        "skywalking",
+        "apm",
+        "tracing",
+        "monitoring"
+      ],
+      "permissions": [
+        "net.connect:https",
+        "net.connect:http"
+      ],
+      "latestVersion": "0.1.0",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "releasedAt": "2026-12-01",
+          "artifacts": [
+            {
+              "target": "universal",
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/skywalking-0.1.0.dbxp",
+              "sha256": "b220b65446e3162e31bed812e00dbed7a6be993810b6ee9cfc566d79563b70cf",
+              "size": 30376
+            }
+          ]
+        }
+      ],
+      "localizations": {
+        "zh-CN": {
+          "name": "SkyWalking",
+          "description": "只读连接你自己的 Apache SkyWalking：服务的响应时间 / 吞吐 / 成功率 / Apdex / 百分位，端点排行、实例、链路（含调用树）和告警。可直接粘贴 SkyWalking 的仪表盘地址；前面有网关账号密码也能用，凭据只保存在本机。"
+        },
+        "en": {
+          "name": "SkyWalking",
+          "description": "Read-only console for your own Apache SkyWalking: service response time / throughput / success rate / Apdex / percentiles, endpoint rankings, instances, traces (with call tree) and alarms. Paste a SkyWalking dashboard URL; works behind a gateway with account + password. Credentials stay on this machine."
+        }
+      }
     }
   ]
 }

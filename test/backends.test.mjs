@@ -23,7 +23,7 @@ const hasGit = (() => {
 })();
 
 describe("握手", () => {
-  for (const id of ["context-insight", "memsearch", "billion-context", "better-sidebar", "grafana"]) {
+  for (const id of ["context-insight", "memsearch", "billion-context", "better-sidebar", "grafana", "skywalking", "nacos", "service-health"]) {
     it(`${id}：返回协议版本 1 和自己的 id`, async () => {
       const p = await start(id);
       const r = await p.init();
