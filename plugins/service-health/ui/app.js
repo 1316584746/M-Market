@@ -233,7 +233,23 @@
     const v = $("view");
     const y = v.scrollTop;
     v.innerHTML = S.tab === "over" ? viewOver() : S.tab === "report" ? viewReport() : S.tab === "find" ? viewFind() : S.tab === "checks" ? viewChecks() : viewTargets();
-    if (S.tab === "report" && S.html && $("rptframe")) $("rptframe").srcdoc = S.html;
+    if (S.tab === "report" && S.html && $("rptframe")) {
+      const fr = $("rptframe");
+      fr.srcdoc = S.html;
+      // 报告里的「#f3」锚点在 srcdoc 页面里会跳到空白页：自己接管，滚到对应位置
+      fr.onload = () => {
+        try {
+          const d = fr.contentDocument;
+          d.addEventListener("click", e => {
+            const a = e.target && e.target.closest && e.target.closest("a[href^=\"#\"]");
+            if (!a) return;
+            e.preventDefault();
+            const el = d.getElementById(decodeURIComponent(a.getAttribute("href").slice(1)));
+            if (el) el.scrollIntoView({ block: "start" });
+          });
+        } catch {}
+      };
+    }
     v.scrollTop = S.tab === "report" ? 0 : y;
     if (S.tab === "targets") paintDefaultsTests();
   }

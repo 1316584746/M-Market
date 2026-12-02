@@ -346,7 +346,11 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
   if (!sw || sw.serviceFound === false) {
     if (!dbComp && !redisComp) skipAll("dependencies", "需要 SkyWalking 链路数据（或健康端点里的组件明细）");
   } else if (!sw.traces.length) {
-    check("dependencies", "链路依赖分析", "skip", "最近 1 小时没有取到可分析的链路");
+    {
+    const listed = (sw.slowTraces || []).length + (sw.errTraces || []).length;
+    const why = (sw.notes || []).filter(x => /链路/.test(x)).slice(0, 2).join("；");
+    check("dependencies", "链路依赖分析", "skip", listed ? "取到了 " + listed + " 条链路，但读不到链路详情（" + (why || "链路详情接口没有返回 span") + "），所以没法看 SQL 和下游调用" : "最近 1 小时没有取到链路（链路列表为空）：可能没开链路存储、采样很低，或这个版本的查询方式不一样");
+  }
   } else {
     const allDb = [];
     sw.traces.forEach(t => t.db.forEach(d => allDb.push({ ...d, trace: t })));
