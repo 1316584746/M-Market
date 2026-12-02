@@ -639,6 +639,7 @@ async function testSource(p) {
     if (which === "nacos") {
       const r = await nacosCheck({ ...t.nacos, dataIds: "" }, t.nacos.service || t.service || "x").catch(e => ({ __err: e }));
       if (r.__err) return done(false, r.__err.message);
+      if (p.useDefaults) return done(true, "Nacos " + (r.version || "")); // 公共设置里没有具体服务，只说连上了
       return done(true, "Nacos " + (r.version || "") + (r.serviceFound ? "，服务有 " + r.instances.length + " 个实例" : "，连上了但没找到这个服务"));
     }
     if (which === "log") {

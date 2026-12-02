@@ -20,7 +20,7 @@
   const S = {
     tab: "over", targets: [], cur: "", report: null, history: [], job: null, poll: 0,
     f: { dim: "", sev: "", kind: "", q: "" }, open: new Set(), snip: new Set(), form: null, ftest: {}, loading: true,
-    services: { items: [], skipped: [], repoCount: 0, source: "" }, defaults: null, remote: { items: [], errors: [], sources: {}, loaded: false, loading: false },
+    services: { items: [], skipped: [], repoCount: 0, source: "" }, defaults: null, remote: { items: [], errors: [], sources: {}, loaded: false, loading: false }, dtres: {},
     pop: false, pq: "", hl: 0, runs: [], viewAt: null, html: "", htmlName: "", viewRep: null,
   };
   const curT = () => S.targets.find(t => t.id === S.cur) || null;
@@ -235,6 +235,33 @@
     v.innerHTML = S.tab === "over" ? viewOver() : S.tab === "report" ? viewReport() : S.tab === "find" ? viewFind() : S.tab === "checks" ? viewChecks() : viewTargets();
     if (S.tab === "report" && S.html && $("rptframe")) $("rptframe").srcdoc = S.html;
     v.scrollTop = S.tab === "report" ? 0 : y;
+    if (S.tab === "targets") paintDefaultsTests();
+  }
+  /** 公共设置里已经有连接信息的（自己填的 / 从已装插件读到的），进来就自动测一遍，在「测试连接」旁边直接显示连上没有 */
+  function paintDefaultsTests() {
+    const d = S.defaults;
+    if (!d || !$("dform")) return;
+    const ins = d.installed || {};
+    const useIns = d.useInstalled !== false;
+    const l = d.log || {};
+    const fixed = x => x && !/\{service\}/.test(x);
+    const want = [];
+    if (d.sw.url || (useIns && ins.sw)) want.push("sw");
+    if (d.nacos.url || (useIns && ins.nacos)) want.push("nacos");
+    if (l.endpoint && l.hasAccessKeySecret && l.accessKeyId && fixed(l.project) && fixed(l.logstore)) want.push("log");
+    for (const w of want) {
+      const out = $("dtr-" + w);
+      if (!out) continue;
+      const show = r => { const o = $("dtr-" + w); if (!o) return; o.className = "tres " + (r.ok ? "ok" : "bad"); o.textContent = (r.ok ? "✓ 连接成功：" : "✗ ") + r.message + "（" + r.ms + " ms）"; };
+      if (S.dtres[w]) { show(S.dtres[w]); continue; }
+      if (S.dtres["_busy" + w]) continue;
+      S.dtres["_busy" + w] = true;
+      out.className = "tres"; out.textContent = "测试中…";
+      call("sh/test", { target: readDefaults(), which: w, useDefaults: true }, 60000)
+        .then(r => { S.dtres[w] = r; show(r); })
+        .catch(e => show({ ok: false, message: (e && e.message) || String(e), ms: 0 }))
+        .then(() => { delete S.dtres["_busy" + w]; });
+    }
   }
 
   // ───────── 总览 ─────────
@@ -371,21 +398,34 @@
     const d = S.defaults || { sw: {}, nacos: {}, log: {}, reportDir: "", defaultReportDir: "" };
     d.log = d.log || {};
     const ins = d.installed || {};
-    const line = (name, c, who) => '<div class="inst ' + (c ? "ok" : "") + '">' + (c ? "✓ 已读到「" + name + "」插件里保存的连接：<b>" + esc(c.url) + "</b>" + (c.user ? "（账号 " + esc(c.user) + "）" : "") + (c.namespace ? "，命名空间 " + esc(c.namespace) : "") + "。下面留空就直接用它。" : "还没有在「" + name + "」插件里连接过，需要的话在下面填。") + "</div>";
+    // 已装插件里读到的连接：直接回填到下面的输入框（密码只提示「已读取」，不显示）。没改过的值保存时不复制，仍然跟着插件走
+    const useIns = d.useInstalled !== false;
+    const bfSw = useIns && !d.sw.url && ins.sw ? ins.sw : null;
+    const bfNa = useIns && !d.nacos.url && ins.nacos ? ins.nacos : null;
+    const instAttr = (bf, v) => (bf && v ? 'data-inst="' + esc(v) + '"' : "");
+    const swUrl = d.sw.url || (bfSw ? bfSw.url : "");
+    const swUser = d.sw.user || (bfSw ? bfSw.user : "");
+    const naUrl = d.nacos.url || (bfNa ? bfNa.url : "");
+    const naUser = d.nacos.user || (bfNa ? bfNa.user : "");
+    const naNs = d.nacos.namespace || (bfNa ? bfNa.namespace : "");
+    const readPw = (bf, has) => (bf && has ? "已读取插件里保存的密码（不显示）" : "");
+    const line = (name, c, who) => '<div class="inst ' + (c ? "ok" : "") + '">' + (c ? "✓ 已读到「" + name + "」插件里保存的连接：<b>" + esc(c.url) + "</b>" + (c.user ? "（账号 " + esc(c.user) + "）" : "") + (c.namespace ? "，命名空间 " + esc(c.namespace) : "") + "。已自动填在下面，「测试连接」旁会显示连得上没有。" : "还没有在「" + name + "」插件里连接过，需要的话在下面填。") + "</div>";
     return '<div class="card form" id="dform"><h3>公共设置 <span class="hint">所有服务共用：服务自己没填 SkyWalking / Nacos 时先用这里的，再用已装插件里的连接（服务名仍用各自的）</span></h3>' +
       line("SkyWalking", ins.sw) + line("Nacos", ins.nacos) +
       '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接（只读它们的连接设置，不复制，密码不会显示）</label>" +
-      '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", d.sw.url, "https://skywalking.example.com", "地址（网页根地址）") + inp("d-sw-user", d.sw.user, "网关 Basic 账号", "账号") + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", "") + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", "") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
-      '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", d.nacos.url, "http://10.0.0.5:8848", "地址") + inp("d-nacos-ns", d.nacos.namespace, "留空 = public", "命名空间（ID 或名称）") + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", d.nacos.user, "", "账号") + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", "") + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
+      '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", swUrl, "https://skywalking.example.com", "地址（网页根地址）", instAttr(bfSw, bfSw && bfSw.url)) + inp("d-sw-user", swUser, "网关 Basic 账号", "账号", instAttr(bfSw, bfSw && bfSw.user)) + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", readPw(bfSw, bfSw && bfSw.hasPassword)) + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", readPw(bfSw, bfSw && bfSw.hasToken)) + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
+      '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", naUrl, "http://10.0.0.5:8848", "地址", instAttr(bfNa, bfNa && bfNa.url)) + inp("d-nacos-ns", naNs, "留空 = public", "命名空间（ID 或名称）", instAttr(bfNa, bfNa && bfNa.namespace)) + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", naUser, "", "账号", instAttr(bfNa, bfNa && bfNa.user)) + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", readPw(bfNa, bfNa && bfNa.hasPassword)) + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
       '<div class="sec"><h3>日志（阿里云 SLS） <span class="hint">读最近的 ERROR 日志做异常堆栈分析；只读，AccessKey 只存本机、报告里不出现；建议用只有读日志权限的子账号</span></h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
       '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div><div class="hint">每次检查都会在这里写一份 HTML 和一份 Markdown 报告，文件名是「服务名-日期时间」。</div></div>' +
       '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div>';
   }
   function readDefaults() {
+    // 回填自已装插件的值，没改就不当成自己填的（勾着「自动使用已装插件」时）；取消勾选后按自己填的保存
+    const gvd = id => { const e = $(id); const v = e ? e.value.trim() : ""; return e && e.dataset.inst && v === e.dataset.inst && $("d-inst") && $("d-inst").checked ? "" : v; };
     const pwOf = id => { const e = $(id); return e && e.dataset.clear === "1"; };
     return {
-      sw: { url: gv("d-sw-url"), user: gv("d-sw-user"), password: gv("d-sw-pw"), token: gv("d-sw-token"), clearPassword: pwOf("d-sw-pw"), clearToken: pwOf("d-sw-token") },
-      nacos: { url: gv("d-nacos-url"), user: gv("d-nacos-user"), password: gv("d-nacos-pw"), namespace: gv("d-nacos-ns"), group: gv("d-nacos-group"), dataIds: gv("d-nacos-ids"), clearPassword: pwOf("d-nacos-pw") },
+      sw: { url: gvd("d-sw-url"), user: gvd("d-sw-user"), password: gv("d-sw-pw"), token: gv("d-sw-token"), clearPassword: pwOf("d-sw-pw"), clearToken: pwOf("d-sw-token") },
+      nacos: { url: gvd("d-nacos-url"), user: gvd("d-nacos-user"), password: gv("d-nacos-pw"), namespace: gvd("d-nacos-ns"), group: gv("d-nacos-group"), dataIds: gv("d-nacos-ids"), clearPassword: pwOf("d-nacos-pw") },
       log: { endpoint: gv("d-log-endpoint"), project: gv("d-log-project"), logstore: gv("d-log-logstore"), accessKeyId: gv("d-log-ak"), accessKeySecret: gv("d-log-sk"), query: gv("d-log-query"), windowMin: gv("d-log-win"), maxLines: gv("d-log-max"), budgetSec: gv("d-log-sec"), clearAccessKeySecret: pwOf("d-log-sk") },
       reportDir: gv("d-rdir"),
       useInstalled: !!($("d-inst") && $("d-inst").checked),
@@ -474,7 +514,8 @@
       try {
         const body = act === "dtest" ? { target: readDefaults(), which: w, useDefaults: true } : { target: readForm(), which: w };
         const r = await call("sh/test", body, 60000);
-        out.className = "tres " + (r.ok ? "ok" : "bad"); out.textContent = (r.ok ? "✓ " : "✗ ") + r.message + "（" + r.ms + " ms）";
+        if (act === "dtest") S.dtres[w] = r;
+        out.className = "tres " + (r.ok ? "ok" : "bad"); out.textContent = (r.ok ? "✓ 连接成功：" : "✗ ") + r.message + "（" + r.ms + " ms）";
       } catch (e) { out.className = "tres bad"; out.textContent = "✗ " + (e.message || e); }
       b.disabled = false;
     }
@@ -497,6 +538,7 @@
       b.disabled = true;
       try {
         S.defaults = await call("sh/saveDefaults", readDefaults());
+        S.dtres = {}; // 配置变了，测试结果作废，重新测
         await loadTargets(false);
         render(); toast("公共设置已保存");
       } catch (e) { toast(e.message || String(e)); }
