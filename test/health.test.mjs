@@ -466,6 +466,16 @@ describe("service-health", { concurrency: 1 }, () => {
     await assert.rejects(p.call("sh/logList", { target: { log: { endpoint: sls.endpoint } } }), /AccessKey ID/);
   });
 
+  it("配置的命名空间里找不到服务：自动到别的命名空间找（比如填了 public，其实在 dev-ns）", async () => {
+    const p = await start();
+    nacos.state.services.set(["dev-ns", "DEFAULT_GROUP", "moved-svc"].join("\u0001"), { ns: "dev-ns", group: "DEFAULT_GROUP", name: "moved-svc", protectThreshold: 0, metadata: {}, selector: { type: "none" }, instances: [{ ip: "10.0.0.7", port: 80, weight: 1, healthy: true, enabled: true, ephemeral: true, clusterName: "DEFAULT", metadata: {} }] });
+    const t = await p.call("sh/test", { target: { name: "x", nacos: { url: nacos.base, user: USER, password: PASS, namespace: "", service: "moved-svc" } }, which: "nacos" });
+    assert.equal(t.ok, true, t.message);
+    assert.match(t.message, /1 个实例/);
+    const no = await p.call("sh/test", { target: { name: "x", nacos: { url: nacos.base, user: USER, password: PASS, namespace: "", service: "nobody-here" } }, which: "nacos" });
+    assert.match(no.message, /0 个实例|没找到这个服务/);
+  });
+
   it("服务的 Logstore 不在配置的 Project 里：自动到账号下别的 Project 找同名 Logstore 再读", async () => {
     const p = await start();
     const r = await p.call("sh/test", { target: { name: "x", service: "moved-once", log: logCfg({ project: "proj-zzz", logstore: "{service}", query: "ERROR" }) }, which: "log" });

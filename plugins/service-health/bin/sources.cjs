@@ -494,14 +494,15 @@ async function nacosCheck(n, svcName) {
     return r;
   };
   const notes = [];
-  const safe = async (label, fn, dflt) => {
+  const mkSafe = sink => async (label, fn, dflt) => {
     try {
       return await fn();
     } catch (e) {
-      notes.push(label + "：" + scrub(e.message));
+      sink.push(label + "：" + scrub(e.message));
       return dflt;
     }
   };
+  const safe = mkSafe(notes);
 
   // 命名空间：可以填 id 或名称
   let ns = String(n.namespace || "").trim();
@@ -517,43 +518,72 @@ async function nacosCheck(n, svcName) {
   const group = String(n.group || "DEFAULT_GROUP").trim() || "DEFAULT_GROUP";
   const name = String(n.service || svcName).trim();
 
-  // 服务实例
-  let serviceFound = true;
-  const instances = [];
-  let protectThreshold = null;
-  await safe("服务实例", async () => {
-    const r = await get("/v1/ns/catalog/instances", { serviceName: name, groupName: group, namespaceId: ns, clusterName: "", pageNo: 1, pageSize: 200 });
-    if (r.status >= 500 || r.status === 404) { serviceFound = false; return; }
-    const list = (r.json && (r.json.list || r.json.hosts)) || [];
-    for (const i of list.slice(0, 200)) instances.push({ ip: String(i.ip), port: Number(i.port) || 0, weight: Number(i.weight), healthy: i.healthy !== false, enabled: i.enabled !== false, ephemeral: i.ephemeral !== false, cluster: String(i.clusterName || "") });
-    const d = await get("/v1/ns/catalog/service", { serviceName: name, groupName: group, namespaceId: ns });
-    if (d.json && d.json.service) protectThreshold = Number(d.json.service.protectThreshold);
-  });
+  // 服务实例 + 这个服务名相关的配置：在某个命名空间里读一遍（sink = 出错说明往哪放）
+  const readNs = async (nsId, sink) => {
+    const sf = mkSafe(sink);
+    let serviceFound = true;
+    const instances = [];
+    let protectThreshold = null;
+    await sf("服务实例", async () => {
+      const r = await get("/v1/ns/catalog/instances", { serviceName: name, groupName: group, namespaceId: nsId, clusterName: "", pageNo: 1, pageSize: 200 });
+      if (r.status >= 500 || r.status === 404) { serviceFound = false; return; }
+      const list = (r.json && (r.json.list || r.json.hosts)) || [];
+      for (const i of list.slice(0, 200)) instances.push({ ip: String(i.ip), port: Number(i.port) || 0, weight: Number(i.weight), healthy: i.healthy !== false, enabled: i.enabled !== false, ephemeral: i.ephemeral !== false, cluster: String(i.clusterName || "") });
+      const d = await get("/v1/ns/catalog/service", { serviceName: name, groupName: group, namespaceId: nsId });
+      if (d.json && d.json.service) protectThreshold = Number(d.json.service.protectThreshold);
+    });
+    // 配置：这个服务名相关的（以及用户指定的 Data ID），只跑配置规则
+    const wanted = new Map();
+    await sf("配置列表", async () => {
+      const r = await get("/v1/cs/configs", { search: "blur", dataId: "*" + name + "*", group: "", pageNo: 1, pageSize: 20, tenant: nsId });
+      for (const c of (r.json && r.json.pageItems) || []) wanted.set(c.group + "\u0001" + c.dataId, { dataId: String(c.dataId), group: String(c.group) });
+      for (const id of String(n.dataIds || "").split(/[,\s]+/).filter(Boolean).slice(0, 10)) if (![...wanted.values()].some(w => w.dataId === id)) wanted.set(group + "\u0001" + id, { dataId: id, group });
+    });
+    const configs = [];
+    const configHits = [];
+    for (const w of [...wanted.values()].slice(0, 12)) {
+      await sf("配置 " + w.dataId, async () => {
+        const r = await get("/v1/cs/configs", { show: "all", dataId: w.dataId, group: w.group, tenant: nsId });
+        if (r.status !== 200) return;
+        const text = r.json && typeof r.json.content === "string" ? r.json.content : r.text;
+        if (text.length > 256 * 1024) return void sink.push("配置 " + w.dataId + " 太大，已跳过");
+        configs.push({ dataId: w.dataId, group: w.group, size: text.length, type: (r.json && r.json.type) || "" });
+        for (const h of scanText(w.dataId, text)) configHits.push({ dataId: w.dataId, group: w.group, ...h });
+      });
+    }
+    return { ns: nsId, serviceFound, instances, protectThreshold, configs, configHits };
+  };
   const nodes = await safe("集群节点", async () => {
     const r = await get("/v1/core/cluster/nodes", { withInstances: "false", pageNo: 1, pageSize: 50 }, 10000);
     const list = (r.json && (r.json.data || r.json)) || [];
     return Array.isArray(list) ? list.map(x => ({ address: String(x.address || x.ip + ":" + x.port), state: String(x.state || "") })) : [];
   }, []);
 
-  // 配置：这个服务名相关的（以及用户指定的 Data ID），只跑配置规则
-  const wanted = new Map();
-  await safe("配置列表", async () => {
-    const r = await get("/v1/cs/configs", { search: "blur", dataId: "*" + name + "*", group: "", pageNo: 1, pageSize: 20, tenant: ns });
-    for (const c of (r.json && r.json.pageItems) || []) wanted.set(c.group + "\u0001" + c.dataId, { dataId: String(c.dataId), group: String(c.group) });
-    for (const id of String(n.dataIds || "").split(/[,\s]+/).filter(Boolean).slice(0, 10)) if (![...wanted.values()].some(w => w.dataId === id)) wanted.set(group + "\u0001" + id, { dataId: id, group });
-  });
-  const configs = [];
-  const configHits = [];
-  for (const w of [...wanted.values()].slice(0, 12)) {
-    await safe("配置 " + w.dataId, async () => {
-      const r = await get("/v1/cs/configs", { show: "all", dataId: w.dataId, group: w.group, tenant: ns });
-      if (r.status !== 200) return;
-      const text = r.json && typeof r.json.content === "string" ? r.json.content : r.text;
-      if (text.length > 256 * 1024) return void notes.push("配置 " + w.dataId + " 太大，已跳过");
-      configs.push({ dataId: w.dataId, group: w.group, size: text.length, type: (r.json && r.json.type) || "" });
-      for (const h of scanText(w.dataId, text)) configHits.push({ dataId: w.dataId, group: w.group, ...h });
-    });
+  let cur = await readNs(ns, notes);
+  // 配置的命名空间里既没有这个服务的实例、也没有它的配置：很可能服务在别的命名空间（比如填了 public，其实在 test），到其它命名空间里找
+  if (!cur.instances.length && !cur.configs.length) {
+    const others = await safe("命名空间列表", async () => {
+      const r = await get("/v1/console/namespaces");
+      const list = (r.json && (r.json.data || r.json)) || [];
+      return Array.isArray(list) ? list.filter(x => String(x.namespace || "") !== ns).slice(0, 20) : [];
+    }, []);
+    let withCfg = null;
+    let hit = null;
+    for (const o of others) {
+      const id = String(o.namespace || "");
+      const r = await readNs(id, []);
+      if (r.instances.length) { hit = { r, o }; break; }
+      if (r.configs.length && !withCfg) withCfg = { r, o };
+    }
+    hit = hit || withCfg;
+    if (hit) {
+      const was = ns || "public";
+      notes.push("命名空间「" + was + "」里没有服务 " + name + (hit.r.instances.length ? "" : " 的实例") + "，自动改用「" + (hit.o.namespaceShowName || hit.r.ns || "public") + "」（" + (hit.r.ns || "public") + "）；请把目标里的命名空间改成它");
+      cur = hit.r;
+      ns = hit.r.ns;
+    }
   }
+  const { serviceFound, instances, protectThreshold, configs, configHits } = cur;
   return { base, version, ns, group, service: name, serviceFound, instances, protectThreshold, nodes, configs, configHits, notes };
 }
 
