@@ -5,23 +5,27 @@ import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { launch, tmpdir } from "./helpers.mjs";
 import { startMockActuator, startMockHealthSw } from "./mock-health.mjs";
+import { AK, SK, startMockSls } from "./mock-sls.mjs";
+import { createRequire } from "node:module";
 import { PASS, startMockNacos, USER } from "./mock-nacos.mjs";
 
 const SAMPLE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "health-sample");
 
 describe("service-health", { concurrency: 1 }, () => {
-  let act, sw, nacos;
+  let act, sw, nacos, sls;
   const running = [];
   before(async () => {
     act = await startMockActuator();
     sw = await startMockHealthSw();
     nacos = await startMockNacos();
+    sls = await startMockSls();
   });
   after(() => {
     running.forEach(p => p.stop());
     act?.close();
     sw?.close();
     nacos?.close();
+    sls?.close();
   });
   async function start() {
     const p = launch("service-health");
@@ -61,7 +65,7 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.equal(r.target.nacos.hasPassword, true);
     assert.equal(r.target.nacos.password, undefined);
     assert.ok(!JSON.stringify(r).includes(PASS));
-    assert.deepEqual(r.target.sources, { http: true, sw: true, nacos: true, code: true });
+    assert.deepEqual(r.target.sources, { http: true, sw: true, nacos: true, code: true, log: false });
     // 不填密码 = 保持
     await p.call("sh/save", { target: { ...full(), id, name: "改了名", nacos: { url: nacos.base, user: USER, dataIds: "app.yml" } } });
     const l = await p.call("sh/targets");
@@ -109,7 +113,7 @@ describe("service-health", { concurrency: 1 }, () => {
     const ids = rep.findings.map(f => f.id);
     for (const want of ["avail-status", "avail-comp", "avail-unhealthy-instances", "err-sla", "err-endpoint", "perf-slow-endpoint", "perf-regress", "dep-slow-sql", "dep-n-plus-one", "dep-downstream-error", "res-heap", "res-gc", "res-hikari", "res-tomcat", "res-threads", "res-disk"]) assert.ok(ids.includes(want), "缺少 " + want + "；有 " + ids.join(","));
     // 来自代码和配置的
-    for (const want of ["rule-empty-catch", "rule-n-plus-one", "rule-redis-keys", "rule-hardcoded-secret", "rule-job-loop-no-try", "rule-mybatis-dollar", "rule-cfg-ddl-auto", "rule-cfg-plain-password"]) assert.ok(ids.includes(want), "缺少 " + want);
+    for (const want of ["rule-empty-catch", "rule-n-plus-one", "rule-redis-keys", "rule-hardcoded-secret", "rule-job-loop-no-try", "rule-mybatis-dollar", "rule-cfg-ddl-auto", "rule-cfg-plain-password", "rule-throw-lose-cause", "rule-catch-throwable", "rule-catch-return-default", "rule-log-exception-tostring"]) assert.ok(ids.includes(want), "缺少 " + want);
     // 证据链：错误端点 → 控制器位置
     const ep = rep.findings.find(f => f.id === "err-endpoint");
     assert.ok(ep.where.some(w => w.type === "code" && /PromoteController\.java:\d+/.test(w.label)), JSON.stringify(ep.where));
@@ -161,6 +165,12 @@ describe("service-health", { concurrency: 1 }, () => {
     const r = (await runAndWait(p, a.target.id)).report;
     assert.equal(r.dims.find(d => d.key === "code").score != null, true);
     assert.equal(r.dims.find(d => d.key === "availability").score, null);
+    // 只有静态扫描时要明说，不能让人以为是完整体检
+    assert.equal(r.partial.staticOnly, true);
+    assert.equal(r.partial.scored, 3);
+    assert.match(r.partial.note, /只做了静态扫描.*不代表服务整体健康.*可用性/);
+    assert.match(r.summary.verdict, /仅静态扫描/);
+    assert.match((await p.call("sh/html", { id: a.target.id })).html, /本次只做了静态扫描/);
     const s2 = await startMockHealthSw({ noService: true });
     try {
       const b = await p.call("sh/save", { target: { name: "wrong-name", service: "other", sw: { url: s2.base, service: "ca-studio-x" } } });
@@ -259,8 +269,8 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.equal((await p.call("sh/defaults")).nacos.hasPassword, true);
     const items = (await p.call("sh/services")).items;
     const { target } = await p.call("sh/adopt", { key: items.find(i => i.service === "ca-studio").key });
-    assert.deepEqual(target.inherits, { sw: true, nacos: true });
-    assert.deepEqual(target.sources, { http: false, sw: true, nacos: true, code: true });
+    assert.deepEqual(target.inherits, { sw: true, nacos: true, log: false });
+    assert.deepEqual(target.sources, { http: false, sw: true, nacos: true, code: true, log: false });
     const j = await runAndWait(p, target.id);
     for (const k of ["sw", "nacos", "code"]) assert.equal(j.report.sources[k].state, "ok", k + " " + j.report.sources[k].note);
     assert.equal(j.report.sources.http.state, "skip");
@@ -293,6 +303,35 @@ describe("service-health", { concurrency: 1 }, () => {
     await assert.rejects(p.call("sh/saveDefaults", { reportDir: path.parse(outDir).root }), /磁盘根目录/);
   });
 
+  it("直接用已装的 SkyWalking / Nacos 插件里保存的连接，不用再填；可以关掉；密码不回传", async () => {
+    const home = tmpdir("health-home2");
+    for (const [id, s] of [["skywalking", { url: sw.base, user: "", password: "", token: "" }], ["nacos", { url: nacos.base, user: USER, password: PASS, namespace: "" }]]) {
+      fs.mkdirSync(path.join(home, "plugin-data", id), { recursive: true });
+      fs.writeFileSync(path.join(home, "plugin-data", id, "settings.json"), JSON.stringify(s));
+    }
+    const p = launch("service-health", { home });
+    running.push(p);
+    await p.init();
+    const d = await p.call("sh/defaults");
+    assert.equal(d.useInstalled, true);
+    assert.equal(d.installed.sw.url, sw.base);
+    assert.equal(d.installed.nacos.user, USER);
+    assert.equal(d.installed.nacos.hasPassword, true);
+    assert.ok(!JSON.stringify(d).includes(PASS));
+    const { target } = await p.call("sh/save", { target: { name: "ca-studio", service: "ca-studio", code: { dir: SAMPLE } } });
+    assert.deepEqual(target.connFrom, { sw: "plugin", nacos: "plugin", log: "" });
+    assert.deepEqual(target.sources, { http: false, sw: true, nacos: true, code: true, log: false });
+    const j = await runAndWait(p, target.id);
+    for (const k of ["sw", "nacos", "code"]) assert.equal(j.report.sources[k].state, "ok", k + " " + j.report.sources[k].note);
+    assert.ok(!(JSON.stringify(j) + (await p.call("sh/html", { id: target.id })).html).includes(PASS));
+    // 公共设置里填了就优先用公共设置；关掉「使用已装插件」就不再用
+    await p.call("sh/saveDefaults", { useInstalled: false });
+    const t2 = (await p.call("sh/targets")).targets[0];
+    assert.deepEqual(t2.sources, { http: false, sw: false, nacos: false, code: true, log: false });
+    const w = await p.call("sh/test", { target: {}, which: "sw", useDefaults: true });
+    assert.equal(w.ok, false);
+  });
+
   it("工具里直接用服务名检查（自动建目标并生成报告）", async () => {
     const p = await startWithRepos();
     const r = await p.tool("service_health_run", { target: "svc-b", max_findings: 3 });
@@ -300,5 +339,167 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(r.text, /综合评分/);
     assert.match(r.text, /完整报告文件/);
     assert.equal((await p.call("sh/targets")).targets.some(t => t.service === "svc-b" && t.auto), true);
+  });
+
+  // ───────── 异常堆栈：解析、日志（SLS）、链路、旧版 OAP 的 400 ─────────
+
+  const requireCjs = createRequire(import.meta.url);
+  const logCfg = (over = {}) => ({ endpoint: sls.endpoint, project: "ca-studio", logstore: "app-log", accessKeyId: AK, accessKeySecret: SK, query: "ERROR and service:{service}", ...over });
+
+  it("堆栈解析：外层包装 + 根因、业务第一帧、字面 \\n、普通日志里提到 Exception 不算", () => {
+    const { parseStacks, groupStacks } = requireCjs("../plugins/service-health/bin/stacks.cjs");
+    const text = ["2026 ERROR x - failed", "java.lang.RuntimeException: wrap 12345", "\tat org.springframework.aop.Foo.bar(Foo.java:1)", "\tat com.demo.A.run(A.java:10)", "Caused by: java.lang.IllegalStateException: boom", "\tat java.util.Objects.check(Objects.java:5)", "\tat com.demo.B.go(B.java:20)", "\t... 5 more", "", "just a sentence mentioning java.lang.NullPointerException: not a stack"].join("\n");
+    const r = parseStacks(text);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].causes.length, 1);
+    const g = groupStacks([{ text, time: 1000 }, { text: text.replace("12345", "99999"), time: 3000 }, { text: text.replace(/\n/g, "\\n").replace(/\t/g, "\\t"), time: 2000 }]);
+    assert.equal(g.total, 3);
+    assert.equal(g.kinds, 1, "同一根因 + 同一业务帧归成一类（消息里的数字不影响）");
+    const x = g.groups[0];
+    assert.equal(x.count, 3);
+    assert.equal(x.shortType, "IllegalStateException");
+    assert.equal(x.outer, "java.lang.RuntimeException");
+    assert.deepEqual([x.frame.cls, x.frame.method, x.frame.line, x.frame.inApp], ["com.demo.B", "go", 20, true]);
+    assert.equal(x.first, 1000);
+    assert.equal(x.last, 3000);
+  });
+
+  it("SLS：签名正确、分页读取、结果里没有 AccessKey；认证失败 / Logstore 不存在 / 查询错误都说人话", async () => {
+    const p = await start();
+    const ok = await p.call("sh/test", { target: { name: "x", service: "ca-studio", log: logCfg() }, which: "log" });
+    assert.equal(ok.ok, true, ok.message);
+    assert.match(ok.message, /5 行/);
+    const q = sls.requests.at(-1);
+    assert.equal(q.query, "ERROR and service:ca-studio", "{service} 要换成服务名");
+    assert.equal(q.line, "50");
+    const bad = await p.call("sh/test", { target: { name: "x", service: "s", log: logCfg({ accessKeySecret: "wrong-secret-xyz" }) }, which: "log" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.message, /AccessKey 不对/);
+    assert.ok(!bad.message.includes("wrong-secret-xyz") && !bad.message.includes(SK));
+    const miss = await p.call("sh/test", { target: { name: "x", service: "s", log: logCfg({ logstore: "missing" }) }, which: "log" });
+    assert.match(miss.message, /没有这个 Logstore/);
+    const syn = await p.call("sh/test", { target: { name: "x", service: "s", log: logCfg({ query: "syntax-error" }) }, which: "log" });
+    assert.match(syn.message, /查询语句有问题/);
+    await assert.rejects(p.call("sh/save", { target: { name: "x", log: { endpoint: "http://example.com" } } }), /https/);
+    await assert.rejects(p.call("sh/save", { target: { name: "x", service: "s", log: { endpoint: sls.endpoint, project: "p1" } } }), /要填全/);
+  });
+
+  it("日志里的异常堆栈：按根因聚合、定位到源码行、给出次数和修改步骤；AccessKey 不进报告", async () => {
+    const p = await start();
+    const saved = await p.call("sh/save", { target: full({ log: logCfg() }) });
+    assert.equal(saved.target.log.hasAccessKeySecret, true);
+    assert.equal(saved.target.log.accessKeySecret, undefined);
+    assert.ok(!JSON.stringify(saved).includes(SK));
+    const j = await runAndWait(p, saved.target.id);
+    const rep = j.report;
+    assert.equal(rep.sources.log.state, "ok", rep.sources.log.note);
+    const ex = rep.findings.filter(f => f.id.startsWith("err-exception"));
+    assert.ok(ex.length >= 2, "至少两类：超时（日志 3 次 + 链路）和 NPE；有 " + ex.map(f => f.title).join(" | "));
+    const to = ex.find(f => /SocketTimeoutException/.test(f.title));
+    assert.match(to.title, /外层 RuntimeException/);
+    assert.match(to.title, /PromoteService\.promote/);
+    assert.ok(to.where.some(w => w.type === "code" && /PromoteService\.java:22$/.test(w.label)), JSON.stringify(to.where));
+    assert.ok(to.where[0].snippet.some(s => s.hit && /getForObject/.test(s.t)), "代码片段要命中抛出那一行");
+    assert.match(to.evidence.join("\n"), /共 [3-9] 次/);
+    assert.match(to.evidence.join("\n"), /首次出现/);
+    assert.match(to.evidence.join("\n"), /示例链路：err-/);
+    assert.match(to.stack, /Caused by: java\.net\.SocketTimeoutException/);
+    assert.ok(to.steps.length >= 4 && to.benefit.basis);
+    const npe = ex.find(f => /NullPointerException/.test(f.title));
+    assert.ok(npe.where.some(w => /PromoteService\.java:35$/.test(w.label)), JSON.stringify(npe.where));
+    assert.match(npe.why, /null/);
+    // 没带堆栈的 ERROR 行不会被当成堆栈；维度里有检查项
+    const errDim = rep.dims.find(d => d.key === "errors");
+    assert.ok(errDim.checks.some(c => /异常堆栈/.test(c.name)));
+    assert.ok(errDim.checks.some(c => /ERROR 日志/.test(c.name) && /5 行/.test(c.detail)));
+    // 密钥
+    const all = JSON.stringify(j) + (await p.call("sh/markdown", { id: saved.target.id })).text + (await p.call("sh/html", { id: saved.target.id })).html;
+    assert.equal(all.includes(SK), false, "泄露了 AccessKey Secret");
+    assert.match(all, /示例堆栈/);
+  });
+
+  it("只接日志（不接 SkyWalking）也能给出错误维度；公共设置里填 SLS，服务不用再填", async () => {
+    const p = await start();
+    const d = await p.call("sh/saveDefaults", { log: logCfg() });
+    assert.equal(d.log.hasAccessKeySecret, true);
+    assert.equal(d.log.accessKeySecret, undefined);
+    const a = await p.call("sh/save", { target: { name: "only-log", service: "ca-studio", code: { dir: SAMPLE } } });
+    assert.equal(a.target.inherits.log, true);
+    assert.equal(a.target.sources.log, true);
+    const rep = (await runAndWait(p, a.target.id)).report;
+    assert.equal(rep.sources.log.state, "ok", rep.sources.log.note);
+    const errDim = rep.dims.find(d2 => d2.key === "errors");
+    assert.notEqual(errDim.score, null, "有日志就能判断错误维度");
+    assert.ok(rep.findings.some(f => f.id.startsWith("err-exception") && f.where.some(w => w.type === "code")));
+    assert.equal(rep.dims.find(d2 => d2.key === "performance").score, null);
+  });
+
+  it("SLS 全部可配置：Project / Logstore 可写 {service}、时间范围 / 行数 / 时限、服务自己的覆盖公共设置、列表下拉", async () => {
+    const p = await start();
+    await p.call("sh/saveDefaults", { log: logCfg({ project: "p-def", logstore: "{service}", windowMin: "20", maxLines: "30", budgetSec: "40" }) });
+    // 服务没填任何日志字段：Logstore 用服务名，时间范围用公共设置
+    const a = await p.call("sh/save", { target: { name: "svc-a", service: "ca-studio", code: { dir: SAMPLE } } });
+    await runAndWait(p, a.target.id);
+    let q = sls.requests.at(-1);
+    assert.equal(q.path, "/logstores/ca-studio");
+    assert.equal(Number(q.to) - Number(q.from), 20 * 60);
+    // 服务自己填了 Logstore / 时间范围：只覆盖这几项，连接信息仍用公共设置
+    const b = await p.call("sh/save", { target: { name: "svc-b", service: "wk-crm", code: { dir: SAMPLE }, log: { logstore: "own-store", windowMin: "90" } } });
+    assert.equal(b.target.sources.log, true);
+    await runAndWait(p, b.target.id);
+    q = sls.requests.at(-1);
+    assert.equal(q.path, "/logstores/own-store");
+    assert.equal(Number(q.to) - Number(q.from), 90 * 60);
+    // 数值不合法：保存时就拒绝
+    await assert.rejects(p.call("sh/saveDefaults", { log: logCfg({ windowMin: "abc" }) }), /时间范围/);
+    await assert.rejects(p.call("sh/saveDefaults", { log: logCfg({ maxLines: "99999" }) }), /最多读取行数/);
+    // 服务名当不了 Project：测试连接时说清楚
+    const bad = await p.call("sh/test", { target: { name: "x", service: "Bad_Name", log: logCfg({ project: "{service}" }) }, which: "log" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.message, /Project 名不合法/);
+    // 列表：给界面做 Project / Logstore 下拉；密钥错说人话、不泄露
+    const l1 = await p.call("sh/logList", { target: { log: logCfg() } });
+    assert.deepEqual(l1.projects.map(x => x.name), ["proj-a", "proj-b"]);
+    const l2 = await p.call("sh/logList", { target: { log: logCfg() }, project: "proj-a" });
+    assert.deepEqual(l2.logstores, ["svc-a", "svc-b"]);
+    await assert.rejects(p.call("sh/logList", { target: { log: logCfg({ accessKeySecret: "wrong-secret-xyz" }) } }), e => /AccessKey 不对/.test(e.message) && !e.message.includes("wrong-secret-xyz") && !e.message.includes(SK));
+    await assert.rejects(p.call("sh/logList", { target: { log: { endpoint: sls.endpoint } } }), /AccessKey ID/);
+  });
+
+  it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
+    const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
+    const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };
+    const logs = { project: "ca-studio", logstore: "app-log", query: "ERROR", windowMin: 60, lines: 2, truncated: false, items: [{ time: 1, text: "ERROR 推送失败 studentId=1" }, { time: 2, text: "ERROR 推送失败 studentId=2" }], notes: [] };
+    const r = analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos: null, code: null, logs, src });
+    const f = r.findings.find(x => x.id === "err-log-no-stack");
+    assert.ok(f, r.findings.map(x => x.id).join());
+    assert.match(f.title, /没带异常堆栈/);
+    assert.match(f.steps.join("\n"), /log\.error/);
+  });
+
+  it("SkyWalking 错误链路带上 span 里的异常堆栈（不接日志也行）", async () => {
+    const p = await start();
+    const { target } = await p.call("sh/save", { target: full() });
+    const rep = (await runAndWait(p, target.id)).report;
+    const ex = rep.findings.find(f => f.id.startsWith("err-exception"));
+    assert.ok(ex, "链路里的堆栈要被分析：" + rep.findings.map(f => f.id).join());
+    assert.equal(ex.source, "sw");
+    assert.match(ex.evidence.join("\n"), /共 2 次.*链路/);
+    assert.ok(ex.where.some(w => w.type === "code" && /PromoteService\.java:22$/.test(w.label)));
+  });
+
+  it("老版本 OAP 对链路查询回 400：换写法重试，不再整段失败", async () => {
+    const legacy = await startMockHealthSw({ legacyTraces: true });
+    try {
+      const p = await start();
+      const { target } = await p.call("sh/save", { target: full({ sw: { url: legacy.base } }) });
+      const rep = (await runAndWait(p, target.id)).report;
+      assert.equal(rep.sources.sw.state, "ok");
+      assert.ok(!(rep.notes || []).some(n => /错误链路|慢链路/.test(n)), "不应该有链路取不到的提示：" + (rep.notes || []).join("；"));
+      assert.ok(rep.findings.some(f => f.id === "err-endpoint"));
+      assert.ok(legacy.queries.some(q => /queryBasicTraces/.test(q) && /step: SECOND/.test(q) && !/needTotal/.test(q)), "最后用了不带 needTotal 的 SECOND 写法");
+    } finally {
+      legacy.close();
+    }
   });
 });

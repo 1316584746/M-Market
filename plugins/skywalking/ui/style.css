@@ -109,3 +109,26 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 .sp-det td { padding: 1px 10px 1px 0; vertical-align: top; word-break: break-all; }
 .sp-det td:first-child { color: var(--color-muted-foreground); white-space: nowrap; }
 @media (max-width: 760px) { .charts { grid-template-columns: 1fr; } .sp-row { grid-template-columns: 1fr; } }
+.exbox{border:1px solid #fecaca;background:#fef2f2;border-radius:8px;padding:10px 12px;margin-bottom:10px}.exbox .ex{margin-top:8px}.exbox .exh{font-weight:600;color:#b91c1c;word-break:break-all}.stack{margin:6px 0 0;padding:8px 10px;background:#111827;color:#e5e7eb;border-radius:6px;font:12px/1.5 Consolas,Menlo,monospace;overflow:auto;max-height:260px;white-space:pre}.sp-det .stack{margin:8px 0 0}
+.st { flex: none; border-radius: 6px; padding: 0 7px; font-size: 11px; line-height: 20px; background: var(--color-muted); color: var(--color-muted-foreground); white-space: nowrap; }
+.st.bad { background: rgba(239, 68, 68, .15); color: #dc2626; }
+.st.warn { background: rgba(217, 119, 6, .15); color: #d97706; }
+.rank.click { cursor: pointer; }
+.rank.click:hover, .rank.on { background: var(--color-muted); }
+.tbl tr.click { cursor: pointer; }
+.tbl tr.click:hover td, .tbl tr.on td { background: var(--color-muted); }
+.tbl td.bad { color: #dc2626; font-weight: 600; }
+.tbl td.warn { color: #d97706; font-weight: 600; }
+.topow { overflow: auto; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); margin-top: 8px; color: var(--color-foreground); }
+.topo { display: block; margin: 0 auto; }
+.topo .nd rect { fill: var(--color-background); stroke: var(--color-border); stroke-width: 1.2; }
+.topo .nd.virt rect { stroke-dasharray: 4 3; }
+.topo .nd.real { cursor: pointer; }
+.topo .nd.real:hover rect { stroke: var(--color-primary); }
+.topo .nd.focus rect { stroke: var(--color-primary); stroke-width: 2.2; }
+.topo .nd.focus { cursor: default; }
+.topo .nd.warn rect { stroke: #d97706; }
+.topo .nd.bad rect { stroke: #dc2626; fill: rgba(239, 68, 68, .08); }
+.topo text { fill: var(--color-foreground); }
+.topo .nn { font-size: 12px; font-weight: 600; }
+.topo .ns, .topo .el { font-size: 10px; fill: var(--color-muted-foreground); }

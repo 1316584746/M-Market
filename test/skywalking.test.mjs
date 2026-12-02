@@ -87,7 +87,11 @@ describe("skywalking", { concurrency: 1 }, () => {
     mock.queries.length = 0;
     const o = await p.call("sw/overview", { service: "ca-studio", range: "30m" });
     assert.equal(o.step, "MINUTE");
-    assert.deepEqual(Object.keys(o.metrics).sort(), ["apdex", "cpm", "percentile", "resp", "sla"]);
+    assert.deepEqual(Object.keys(o.metrics).sort(), ["apdex", "cpm", "errs", "percentile", "resp", "sla"]);
+    // 失败请求数 = 吞吐 × (1 - 成功率)，空值对空值
+    assert.equal(o.metrics.errs.derived, true);
+    assert.equal(o.metrics.errs.points.length, o.metrics.cpm.points.length);
+    assert.ok(o.metrics.errs.last > 0 && o.metrics.errs.last < o.metrics.cpm.last);
     const resp = o.metrics.resp;
     assert.ok(resp.points.length >= 30 && resp.points.length <= 32);
     assert.equal(resp.points[2][1], null);
@@ -145,6 +149,56 @@ describe("skywalking", { concurrency: 1 }, () => {
     assert.match(mock.queries.find(x => /listInstances/.test(x)), /serviceId: "Y2Etc3R1ZGlv.1"/);
   });
 
+  it("看板：服务列表指标、拓扑（节点 + 调用线指标、去重、虚拟节点）、实例 JVM、端点下钻", async () => {
+    const p = await start();
+    await p.call("sw/connect", { url: mock.base, mode: "basic", username: USER, password: PASS });
+    const st = await p.call("sw/serviceStats", { names: ["ca-studio", "wk-crm"], range: "1h" });
+    assert.ok(st.items["ca-studio"].sla.last > 98);
+    assert.ok(st.items["wk-crm"].resp.last >= 120);
+    // 拓扑：当前服务及上下游
+    const t = await p.call("sw/topology", { service: "ca-studio", range: "30m" });
+    assert.equal(t.scope, "service");
+    assert.deepEqual(t.nodes.map(x => x.name).sort(), ["User", "ca-studio", "mysql:3306", "wk-crm"]);
+    assert.equal(t.calls.length, 3, "重复的调用线只留一条");
+    assert.equal(t.nodes.find(x => x.name === "mysql:3306").real, false);
+    assert.equal(t.nodes.find(x => x.name === "mysql:3306").stats, undefined, "虚拟节点不查服务指标");
+    assert.ok(t.nodes.find(x => x.name === "ca-studio").stats.sla > 98);
+    const rel = t.calls.find(c => c.id === "a-b");
+    assert.ok(rel.stats.cpm > 0 && rel.stats.sla > 0);
+    assert.ok(mock.queries.some(x => /scope: ServiceRelation, serviceName: "ca-studio", destServiceName: "wk-crm"/.test(x)));
+    assert.ok(mock.queries.some(x => /destServiceName: "mysql:3306", normal: true, destNormal: false/.test(x)));
+    // 全局
+    const g = await p.call("sw/topology", { scope: "global" });
+    assert.equal(g.scope, "global");
+    assert.equal(g.nodes.length, 6);
+    // 老版本没有服务视角的接口：退回全局图，本地裁成上下游
+    mock.setMode("global-topo-only");
+    try {
+      const f = await p.call("sw/topology", { service: "ca-studio" });
+      assert.deepEqual(f.nodes.map(x => x.name).sort(), ["User", "ca-studio", "mysql:3306", "wk-crm"]);
+      assert.equal(f.calls.length, 3);
+    } finally {
+      mock.setMode("ok");
+    }
+    await p.call("sw/topology", { service: 'x" } mutation { drop' }).catch(() => {}); // 服务名只会被当成字符串，注入不出新语句
+    assert.ok(mock.queries.every(x => !/\} mutation \{/.test(x)));
+    // 实例 JVM
+    const im = await p.call("sw/instanceMetrics", { service: "ca-studio", instance: "ca-studio-1@10.0.0.1", range: "30m" });
+    assert.deepEqual(Object.keys(im.metrics).sort(), ["cpu", "cpm", "daemon", "heap", "heapMax", "nonheap", "oldGc", "oldGcN", "resp", "sla", "threads", "youngGc", "youngGcN"].sort());
+    assert.equal(im.metrics.heap.unit, "bytes");
+    assert.ok(mock.queries.some(x => /scope: ServiceInstance, serviceName: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1"/.test(x)));
+    // 端点下钻
+    const em = await p.call("sw/endpointMetrics", { service: "ca-studio", endpoint: "POST:/api/promote/run", range: "30m" });
+    assert.deepEqual(Object.keys(em.metrics).sort(), ["cpm", "percentile", "resp", "sla"]);
+    assert.equal(em.metrics.percentile.length, 5);
+    assert.ok(mock.queries.some(x => /scope: Endpoint, serviceName: "ca-studio", endpointName: "POST:\/api\/promote\/run"/.test(x)));
+    assert.ok(mock.queries.every(x => !/mutation/i.test(x)));
+    // AI 工具
+    assert.match((await p.tool("skywalking_topology", {})).text, /ca-studio → wk-crm/);
+    assert.match((await p.tool("skywalking_instances", { service: "ca-studio" })).text, /ca-studio-1@10\.0\.0\.1/);
+    assert.match((await p.tool("skywalking_instances", { service: "ca-studio", instance: "ca-studio-1@10.0.0.1" })).text, /堆内存已用/);
+  });
+
   it("链路列表（可只看出错）、调用树按跨进程接起来、参数会校验", async () => {
     const p = await start();
     await p.call("sw/connect", { url: mock.base, mode: "basic", username: USER, password: PASS });
@@ -175,10 +229,39 @@ describe("skywalking", { concurrency: 1 }, () => {
       [2, "wk-crm", "GET:/crm/student"],
     ]);
     assert.equal(t.spans[2].error, true);
-    assert.equal(t.spans[2].logs[0].data[0].value, "Read timed out");
+    assert.equal(t.spans[2].logs[0].data.find(d => d.key === "message").value, "Read timed out");
     assert.equal(t.spans[1].offset, 20);
     assert.equal((await p.call("sw/trace", { traceId: "nope" })).spans.length, 0);
     await assert.rejects(p.call("sw/trace", { traceId: 't1") { x }' }), /不合法/);
+  });
+
+  it("链路里的异常：类型、信息、堆栈单独列出；老版本 OAP 回 400 时换写法重试", async () => {
+    const p = await start();
+    await p.call("sw/connect", { url: mock.base, mode: "basic", username: USER, password: PASS });
+    const t = await p.call("sw/trace", { traceId: "t1" });
+    assert.equal(t.exceptions.length, 1);
+    assert.equal(t.exceptions[0].kind, "java.net.SocketTimeoutException");
+    assert.equal(t.exceptions[0].message, "Read timed out");
+    assert.match(t.exceptions[0].stack, /CrmClient\.fetch\(CrmClient\.java:42\)/);
+    assert.equal(t.exceptions[0].service, "ca-studio");
+    assert.equal(t.spans[2].exception.kind, "java.net.SocketTimeoutException");
+    assert.equal(t.spans[0].exception, null);
+    assert.match((await p.tool("skywalking_trace", { trace_id: "t1" })).text, /异常 \[ca-studio\].*SocketTimeoutException[\s\S]*CrmClient\.java:42/);
+    // 老版本：needTotal / 分钟粒度 / layer 字段都不认，回 400
+    mock.setMode("legacy-traces");
+    try {
+      const all = await p.call("sw/traces", { service: "ca-studio", range: "1h" });
+      assert.deepEqual(all.items.map(x => x.traceId), ["t1", "t2"]);
+      const err = await p.call("sw/traces", { service: "ca-studio", range: "1h", state: "ERROR", minDuration: 100 });
+      assert.deepEqual(err.items.map(x => x.traceId), ["t1"]);
+      const last = mock.queries.filter(x => /queryBasicTraces/.test(x)).at(-1);
+      assert.match(last, /step: SECOND/);
+      assert.ok(!/needTotal/.test(last));
+      const t2 = await p.call("sw/trace", { traceId: "t1" });
+      assert.equal(t2.total, 4, "没有 layer 字段也能取到调用树");
+    } finally {
+      mock.setMode("ok");
+    }
   });
 
   it("告警；AI 工具的文字结果不含密码", async () => {
@@ -189,7 +272,7 @@ describe("skywalking", { concurrency: 1 }, () => {
     assert.equal(a.items[0].scope, "Service");
     assert.match(mock.queries.at(-1), /keyword: "ca-studio"/);
     const names = (await p.call("mcp/tools")).tools.map(t => t.name).sort();
-    assert.deepEqual(names, ["skywalking_alarms", "skywalking_endpoints", "skywalking_service_metrics", "skywalking_services", "skywalking_status", "skywalking_trace", "skywalking_traces"]);
+    assert.deepEqual(names, ["skywalking_alarms", "skywalking_endpoints", "skywalking_instances", "skywalking_service_metrics", "skywalking_services", "skywalking_status", "skywalking_topology", "skywalking_trace", "skywalking_traces"]);
     const all = [];
     all.push(await p.tool("skywalking_status", {}));
     all.push(await p.tool("skywalking_services", {}));

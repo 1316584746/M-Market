@@ -187,7 +187,8 @@ async function gqlAt(base, k, query, timeout = 25000) {
     if (res.status === 401 || res.status === 403) throw httpError(res.status, k);
     throw e;
   }
-  if (!res.ok && !(data && data.data)) throw httpError(res.status, k);
+  // 9.x 的 OAP 对不合法的 GraphQL 查询会回 400 + errors：把真正的原因带出来，别只说「返回 400」
+  if (!res.ok && !(data && data.data) && !(data && Array.isArray(data.errors) && data.errors.length)) throw httpError(res.status, k);
   if (data && Array.isArray(data.errors) && data.errors.length && !data.data) {
     throw new SwError(res.status, "SkyWalking 报错：" + scrub(String(data.errors[0].message || "未知错误"), k).slice(0, 300));
   }
@@ -353,6 +354,7 @@ function fmtTime(ms, step, tz) {
   const day = d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate());
   if (step === "DAY") return day;
   if (step === "HOUR") return day + " " + p2(d.getUTCHours());
+  if (step === "SECOND") return day + " " + p2(d.getUTCHours()) + p2(d.getUTCMinutes()) + p2(d.getUTCSeconds());
   return day + " " + p2(d.getUTCHours()) + p2(d.getUTCMinutes());
 }
 
@@ -366,7 +368,9 @@ async function durationOf(rangeKey, now = Date.now()) {
   const startMs = floorTo(now - len);
   const times = [];
   for (let t = startMs; t <= endMs; t += size) times.push(t);
-  return { gql: `{ start: ${JSON.stringify(fmtTime(startMs, step, tz))}, end: ${JSON.stringify(fmtTime(endMs, step, tz))}, step: ${step} }`, step, startMs, endMs, times, range: RANGES[rangeKey] ? rangeKey : "30m" };
+  // 链路查询有的 OAP 版本只认秒级粒度：备一份，400 时换它重试
+  const secGql = `{ start: ${JSON.stringify(fmtTime(startMs, "SECOND", tz))}, end: ${JSON.stringify(fmtTime(Math.min(now, endMs + size - 1), "SECOND", tz))}, step: SECOND }`;
+  return { gql: `{ start: ${JSON.stringify(fmtTime(startMs, step, tz))}, end: ${JSON.stringify(fmtTime(endMs, step, tz))}, step: ${step} }`, secGql, step, startMs, endMs, times, range: RANGES[rangeKey] ? rangeKey : "30m" };
 }
 
 // ───────── 参数校验 ─────────
@@ -514,6 +518,25 @@ async function overview({ service, range } = {}) {
       }
     })(),
   ]);
+  // 失败请求数：网页看板没有，但吞吐 × (1 - 成功率) 能算出来，一眼看出「什么时候在报错」
+  if (metrics.cpm && metrics.sla) {
+    const slaAt = new Map(metrics.sla.points.map(p => [p[0], p[1]]));
+    const pts = metrics.cpm.points.map(p => {
+      const sla = slaAt.get(p[0]);
+      return [p[0], p[1] == null || sla == null ? null : Math.round(p[1] * (100 - sla)) / 100];
+    });
+    const vals = pts.map(p => p[1]).filter(v => v != null);
+    metrics.errs = {
+      title: "估算失败请求数",
+      unit: "calls/min",
+      points: pts,
+      last: vals.length ? vals[vals.length - 1] : null,
+      avg: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null,
+      max: vals.length ? Math.max(...vals) : null,
+      min: vals.length ? Math.min(...vals) : null,
+      derived: true,
+    };
+  }
   return { service: name, range: dur.range, step: dur.step, startMs: dur.startMs, endMs: dur.endMs, metrics, errors };
 }
 
@@ -563,6 +586,21 @@ async function instances({ service, range } = {}) {
 
 const TRACE_ID = /^[A-Za-z0-9._:@+=/-]{1,300}$/;
 
+/** 依次试这些写法：只有「查询本身不被接受」（400 / 校验错误 / 字段不存在）才换下一种，其它错误（认证、连不上）直接抛 */
+async function firstOk(queries, timeout) {
+  let last;
+  for (const query of queries) {
+    try {
+      return await gql(query, timeout);
+    } catch (e) {
+      last = e;
+      const rejected = (e && e.status === 400) || /Validation|Cannot query|Unknown (field|argument)|undefined|invalid|syntax|InvalidSyntax|WrongType/i.test(String(e && e.message));
+      if (!rejected) throw e;
+    }
+  }
+  throw last;
+}
+
 async function traces({ service, range, state, order, minDuration, page, size } = {}) {
   const name = checkName(service);
   const id = await serviceId(name);
@@ -572,8 +610,12 @@ async function traces({ service, range, state, order, minDuration, page, size } 
   const pageNum = num(page, 1, 200, 1);
   const pageSize = num(size, 1, 50, 20);
   const min = num(minDuration, 0, 3600000, 0);
-  const r = await gql(`{ queryBasicTraces(condition: { serviceId: ${q(id)}, queryDuration: ${dur.gql}, traceState: ${st}, queryOrder: ${od}, paging: { pageNum: ${pageNum}, pageSize: ${pageSize}, needTotal: true }${min ? `, minTraceDuration: ${min}` : ""} }) { traces { segmentId endpointNames duration start isError traceIds } } }`);
-  const list = (r.data && r.data.queryBasicTraces && r.data.queryBasicTraces.traces) || [];
+  // 不同版本的 OAP 对这条查询的写法不一样（时间粒度、needTotal、minTraceDuration），写错会回 400：依次换写法重试
+  const build = (duration, total, withMin) => `{ queryBasicTraces(condition: { serviceId: ${q(id)}, queryDuration: ${duration}, traceState: ${st}, queryOrder: ${od}, paging: { pageNum: ${pageNum}, pageSize: ${pageSize}${total ? ", needTotal: true" : ""} }${min && withMin ? `, minTraceDuration: ${min}` : ""} }) { traces { segmentId endpointNames duration start isError traceIds } } }`;
+  const variants = [build(dur.gql, true, true), build(dur.secGql, true, true), build(dur.gql, false, true), build(dur.secGql, false, true)];
+  if (min) variants.push(build(dur.secGql, false, false)); // 最后一招：不带最小耗时（拿到结果后在本地过滤）
+  const r = await firstOk(variants, 25000);
+  const list = ((r.data && r.data.queryBasicTraces && r.data.queryBasicTraces.traces) || []).filter(t => !min || Number(t.duration) >= min);
   return {
     service: name,
     page: pageNum,
@@ -615,10 +657,35 @@ function buildTree(spans) {
   return out;
 }
 
+/** span 日志里的异常：Agent 把类型放 error.kind、信息放 message、堆栈放 stack。没有异常信息返回 null */
+function exceptionOf(s, withSpan) {
+  const data = (Array.isArray(s.logs) ? s.logs : []).flatMap(l => (Array.isArray(l.data) ? l.data : []));
+  const pick = re => data.find(d => re.test(String(d.key)));
+  const kind = pick(/^error\.kind$/i);
+  const msg = pick(/^message$/i);
+  const stack = pick(/^stack$/i) || data.find(d => /\n\s*at\s+[\w$.]+\(/.test(String(d.value ?? "")));
+  if (!kind && !stack && !(s.isError && msg)) return null;
+  const text = stack ? String(stack.value).slice(0, 8000) : "";
+  const first = /^\s*([\w$.]+(?:Exception|Error|Throwable))(?::\s*(.*))?/m.exec(text);
+  const out = {
+    kind: String((kind && kind.value) || (first && first[1]) || "").slice(0, 200),
+    message: String((msg && msg.value) || (first && first[2]) || "").slice(0, 500),
+    stack: text,
+  };
+  if (withSpan) {
+    out.service = String(s.serviceCode || "");
+    out.endpoint = String(s.endpointName || "");
+    out.peer = String(s.peer || "");
+  }
+  return out;
+}
+
 async function trace({ traceId } = {}) {
   const id = String(traceId || "").trim();
   if (!TRACE_ID.test(id)) throw new Error("链路 id 不合法");
-  const r = await gql(`{ queryTrace(traceId: ${q(id)}) { spans { traceId segmentId spanId parentSpanId refs { type parentSegmentId parentSpanId } serviceCode serviceInstanceName startTime endTime endpointName type peer component isError layer tags { key value } logs { time data { key value } } } } }`, 40000);
+  // 老版本的 Span 没有 layer 字段、refs 里没有 type：写不过去就用最小字段集重试
+  const body = (layer, refType) => `{ queryTrace(traceId: ${q(id)}) { spans { traceId segmentId spanId parentSpanId refs { ${refType ? "type " : ""}parentSegmentId parentSpanId } serviceCode serviceInstanceName startTime endTime endpointName type peer component isError ${layer ? "layer " : ""}tags { key value } logs { time data { key value } } } } }`;
+  const r = await firstOk([body(true, true), body(false, true), body(false, false)], 40000);
   const raw = (r.data && r.data.queryTrace && r.data.queryTrace.spans) || [];
   if (!raw.length) return { traceId: id, spans: [], total: 0, durationMs: 0, startMs: 0 };
   const spans = raw.map(s => ({ ...s, spanId: Number(s.spanId), parentSpanId: Number(s.parentSpanId), startTime: Number(s.startTime) || 0, endTime: Number(s.endTime) || 0, segmentId: String(s.segmentId || "") }));
@@ -644,9 +711,226 @@ async function trace({ traceId } = {}) {
       offset: s.startTime - startMs,
       duration: Math.max(0, s.endTime - s.startTime),
       tags: (Array.isArray(s.tags) ? s.tags : []).slice(0, 30).map(t => ({ key: String(t.key || ""), value: String(t.value ?? "").slice(0, 500) })),
-      logs: (Array.isArray(s.logs) ? s.logs : []).slice(0, 10).map(l => ({ time: Number(l.time) || 0, data: (Array.isArray(l.data) ? l.data : []).slice(0, 10).map(d => ({ key: String(d.key || ""), value: String(d.value ?? "").slice(0, 1000) })) })),
+      logs: (Array.isArray(s.logs) ? s.logs : []).slice(0, 10).map(l => ({ time: Number(l.time) || 0, data: (Array.isArray(l.data) ? l.data : []).slice(0, 10).map(d => ({ key: String(d.key || ""), value: String(d.value ?? "").slice(0, /^stack$/i.test(String(d.key)) ? 8000 : 1000) })) })),
+      exception: exceptionOf(s),
     })),
+    exceptions: flat.map(({ s }) => exceptionOf(s, true)).filter(Boolean).slice(0, 20),
   };
+}
+
+// ───────── 更丰富的看板：服务健康一览、拓扑、实例 JVM、端点下钻 ─────────
+
+/** 并发数受限的 map：一次不要同时发几十条查询把 OAP 压住 */
+async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const k = next++;
+        out[k] = await fn(items[k], k);
+      }
+    }),
+  );
+  return out;
+}
+
+/** 一组指标 → { key: { title, unit, points, last, avg, max, min } }；某条取不到只记进 errors，不影响其它 */
+async function seriesOf(defs, entity, dur, errors) {
+  const out = {};
+  await Promise.all(
+    defs.map(async s => {
+      try {
+        const pts = await metricValues(s.metric, entity, dur);
+        out[s.key] = { title: s.title, unit: s.unit, points: pts.map(p => [p[0], p[1] == null ? null : p[1] / s.scale]), ...summary(pts, s.scale) };
+      } catch (e) {
+        errors.push(s.title + "：" + scrub(e.message));
+      }
+    }),
+  );
+  return out;
+}
+
+async function percentileOf(metric, entity, dur) {
+  const r = await gql(`{ readLabeledMetricsValues(condition: { name: ${q(metric)}, entity: ${entity} }, labels: ["0","1","2","3","4"], duration: ${dur.gql}) { label values { values { value } } } }`);
+  const rows = (r.data && r.data.readLabeledMetricsValues) || [];
+  return rows.slice(0, 5).map((row, i) => {
+    const idx = Number(row.label);
+    const pts = toPoints(row.values && row.values.values, dur);
+    return { label: PCT_LABELS[Number.isInteger(idx) && idx >= 0 && idx < 5 ? idx : i], points: pts, ...summary(pts) };
+  });
+}
+
+/** 服务列表里每个服务的成功率 / 响应时间 / 吞吐（最近 30 分钟，只取最新值和平均值） */
+async function serviceStats({ names, range } = {}) {
+  const list = (Array.isArray(names) ? names : []).slice(0, 60).map(n => checkName(n));
+  const dur = await durationOf(range || "30m");
+  const items = {};
+  await pool(list, 6, async name => {
+    const o = {};
+    await Promise.all(
+      SERIES.slice(0, 3).map(async s => {
+        try {
+          const sm = summary(await metricValues(s.metric, SERVICE_ENTITY(name), dur), s.scale);
+          o[s.key] = { last: sm.last, avg: sm.avg };
+        } catch {
+          /* 这一项没有就留空 */
+        }
+      }),
+    );
+    items[name] = o;
+  });
+  return { range: dur.range, items };
+}
+
+const TOPO_FIELDS = "nodes { id name type isReal } calls { id source target detectPoints }";
+const REL_METRICS = ["cpm", "resp_time", "call_sla"];
+
+/** 服务拓扑：某个服务和它的上下游，或全局。节点带成功率 / 响应 / 吞吐，调用线带吞吐 / 响应 / 成功率 */
+async function topology({ service, range, scope } = {}) {
+  const dur = await durationOf(range || "30m");
+  const global = scope === "global" || !String(service || "").trim();
+  const focus = global ? "" : checkName(service);
+  const queries = [];
+  if (!global) {
+    const id = await serviceId(focus);
+    queries.push({ q: `{ topo: getServiceTopology(serviceId: ${q(id)}, duration: ${dur.gql}) { ${TOPO_FIELDS} } }`, global: false });
+    queries.push({ q: `{ topo: getServicesTopology(serviceIds: [${q(id)}], duration: ${dur.gql}) { ${TOPO_FIELDS} } }`, global: false });
+  }
+  queries.push({ q: `{ topo: getGlobalTopology(duration: ${dur.gql}) { ${TOPO_FIELDS} } }`, global: true });
+  queries.push({ q: `{ topo: getGlobalTopology(layer: "GENERAL", duration: ${dur.gql}) { ${TOPO_FIELDS} } }`, global: true });
+  let raw = null;
+  let usedGlobal = false;
+  let last;
+  for (const v of queries) {
+    try {
+      const r = await gql(v.q, 40000);
+      raw = r.data && r.data.topo;
+      usedGlobal = v.global;
+      break;
+    } catch (e) {
+      last = e;
+      const rejected = (e && e.status === 400) || /Validation|Cannot query|Unknown (field|argument)|undefined|invalid|syntax|WrongType/i.test(String(e && e.message));
+      if (!rejected) throw e;
+    }
+  }
+  if (!raw) throw last || new Error("SkyWalking 没有返回拓扑");
+  let nodes = (Array.isArray(raw.nodes) ? raw.nodes : []).filter(n => n && n.id != null).map(n => ({ id: String(n.id), name: String(n.name || n.id), type: String(n.type || ""), real: n.isReal !== false }));
+  let calls = [];
+  const seen = new Set();
+  for (const c of Array.isArray(raw.calls) ? raw.calls : []) {
+    if (!c || c.source == null || c.target == null) continue;
+    const id = String(c.id || c.source + "-" + c.target);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    calls.push({ id, source: String(c.source), target: String(c.target), detect: (Array.isArray(c.detectPoints) ? c.detectPoints : []).map(String) });
+  }
+  // 要「这个服务和它的上下游」，但只拿到了全局图：本地裁一下
+  if (!global && usedGlobal) {
+    const f = nodes.find(n => n.name === focus);
+    if (f) {
+      calls = calls.filter(c => c.source === f.id || c.target === f.id);
+      const keep = new Set([f.id, ...calls.flatMap(c => [c.source, c.target])]);
+      nodes = nodes.filter(n => keep.has(n.id));
+    }
+  }
+  const ids = new Set(nodes.map(n => n.id));
+  calls = calls.filter(c => ids.has(c.source) && ids.has(c.target)).slice(0, 200);
+  const truncated = nodes.length > 60;
+  nodes = nodes.slice(0, 60);
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const errors = [];
+  // 节点的健康数据（只取真实服务，最多 30 个）
+  await pool(nodes.filter(n => n.real).slice(0, 30), 6, async n => {
+    n.stats = {};
+    await Promise.all(
+      SERIES.slice(0, 3).map(async s => {
+        try {
+          const sm = summary(await metricValues(s.metric, SERVICE_ENTITY(n.name), dur), s.scale);
+          n.stats[s.key] = sm.last;
+        } catch {
+          /* 留空 */
+        }
+      }),
+    );
+  });
+  // 调用线的数据：客户端视角优先，没有就用服务端视角
+  let failed = 0;
+  await pool(calls.slice(0, 40), 6, async c => {
+    const s = byId.get(c.source);
+    const t = byId.get(c.target);
+    if (!s || !t) return;
+    c.stats = {};
+    const entity = `{ scope: ServiceRelation, serviceName: ${q(s.name)}, destServiceName: ${q(t.name)}, normal: ${s.real}, destNormal: ${t.real} }`;
+    const side = c.detect.includes("CLIENT") || !c.detect.length ? ["client", "server"] : ["server", "client"];
+    for (const m of REL_METRICS) {
+      for (const sd of side) {
+        try {
+          const scale = m === "call_sla" ? 100 : 1;
+          const sm = summary(await metricValues("service_relation_" + sd + "_" + m, entity, dur), scale);
+          if (sm.last != null) {
+            c.stats[m === "call_sla" ? "sla" : m === "resp_time" ? "resp" : "cpm"] = sm.last;
+            break;
+          }
+        } catch {
+          /* 换另一个视角再试 */
+        }
+      }
+    }
+    if (!Object.keys(c.stats).length) failed++;
+  });
+  if (failed) errors.push(failed + " 条调用线没有取到指标（只显示连线）");
+  return { scope: global ? "global" : "service", focus, range: dur.range, nodes, calls, truncated, errors };
+}
+
+const INST_SERIES = [
+  { key: "cpu", metric: "instance_jvm_cpu", scale: 100, unit: "%", title: "JVM CPU" },
+  { key: "heap", metric: "instance_jvm_memory_heap", scale: 1, unit: "bytes", title: "堆内存已用" },
+  { key: "heapMax", metric: "instance_jvm_memory_heap_max", scale: 1, unit: "bytes", title: "堆内存上限" },
+  { key: "nonheap", metric: "instance_jvm_memory_noheap", scale: 1, unit: "bytes", title: "非堆内存已用" },
+  { key: "youngGc", metric: "instance_jvm_young_gc_time", scale: 1, unit: "ms", title: "Young GC 耗时" },
+  { key: "oldGc", metric: "instance_jvm_old_gc_time", scale: 1, unit: "ms", title: "Old GC 耗时" },
+  { key: "youngGcN", metric: "instance_jvm_young_gc_count", scale: 1, unit: "", title: "Young GC 次数" },
+  { key: "oldGcN", metric: "instance_jvm_old_gc_count", scale: 1, unit: "", title: "Old GC 次数" },
+  { key: "threads", metric: "instance_jvm_thread_live_count", scale: 1, unit: "", title: "活跃线程" },
+  { key: "daemon", metric: "instance_jvm_thread_daemon_count", scale: 1, unit: "", title: "守护线程" },
+  { key: "resp", metric: "service_instance_resp_time", scale: 1, unit: "ms", title: "实例响应时间" },
+  { key: "cpm", metric: "service_instance_cpm", scale: 1, unit: "calls/min", title: "实例吞吐" },
+  { key: "sla", metric: "service_instance_sla", scale: 100, unit: "%", title: "实例成功率" },
+];
+
+/** 一个实例的 JVM（CPU / 堆 / GC / 线程）和请求指标 */
+async function instanceMetrics({ service, instance, range } = {}) {
+  const name = checkName(service);
+  const inst = checkName(instance);
+  const dur = await durationOf(range);
+  const errors = [];
+  const metrics = await seriesOf(INST_SERIES, `{ scope: ServiceInstance, serviceName: ${q(name)}, serviceInstanceName: ${q(inst)}, normal: true }`, dur, errors);
+  return { service: name, instance: inst, range: dur.range, step: dur.step, metrics, errors };
+}
+
+const ENDP_SERIES = [
+  { key: "resp", metric: "endpoint_resp_time", scale: 1, unit: "ms", title: "平均响应时间" },
+  { key: "cpm", metric: "endpoint_cpm", scale: 1, unit: "calls/min", title: "吞吐量" },
+  { key: "sla", metric: "endpoint_sla", scale: 100, unit: "%", title: "成功率" },
+];
+
+/** 一个端点的响应时间 / 吞吐 / 成功率 / 百分位（端点排行里点进来看） */
+async function endpointMetrics({ service, endpoint, range } = {}) {
+  const name = checkName(service);
+  const ep = checkName(endpoint);
+  const dur = await durationOf(range);
+  const errors = [];
+  const entity = `{ scope: Endpoint, serviceName: ${q(name)}, endpointName: ${q(ep)}, normal: true }`;
+  const [metrics, percentile] = await Promise.all([
+    seriesOf(ENDP_SERIES, entity, dur, errors),
+    percentileOf("endpoint_percentile", entity, dur).catch(e => {
+      errors.push("响应时间百分位：" + scrub(e.message));
+      return null;
+    }),
+  ]);
+  if (percentile) metrics.percentile = percentile;
+  return { service: name, endpoint: ep, range: dur.range, step: dur.step, metrics, errors };
 }
 
 // ───────── 告警 ─────────
@@ -691,6 +975,10 @@ serve({
     "sw/traces": async p => traces(p || {}),
     "sw/trace": async p => trace(p || {}),
     "sw/alarms": async p => alarms(p || {}),
+    "sw/serviceStats": async p => serviceStats(p || {}),
+    "sw/topology": async p => topology(p || {}),
+    "sw/instanceMetrics": async p => instanceMetrics(p || {}),
+    "sw/endpointMetrics": async p => endpointMetrics(p || {}),
   },
   tools: [
     {
@@ -744,6 +1032,36 @@ serve({
       },
     },
     {
+      name: "skywalking_topology",
+      description: "查看服务拓扑：谁调用了谁，每个服务的成功率 / 响应时间 / 吞吐，每条调用线的吞吐 / 响应 / 成功率。省略服务名 = 默认服务及其上下游；global=true 看全局。",
+      readOnly: true,
+      inputSchema: { type: "object", properties: { service: SERVICE_PROP, range: RANGE_PROP, global: { type: "boolean", description: "看全局拓扑，不限某个服务" } } },
+      run: async a => {
+        const o = await topology({ service: a.global ? "" : pickService(a), range: a.range, scope: a.global ? "global" : "service" });
+        const byId = new Map(o.nodes.map(x => [x.id, x]));
+        const st = s => (s ? [s.sla != null ? "成功率 " + n1(s.sla) + "%" : "", s.resp != null ? "响应 " + n1(s.resp) + "ms" : "", s.cpm != null ? n1(s.cpm) + "/min" : ""].filter(Boolean).join("，") : "");
+        const lines = o.nodes.map(x => `  ${x.name}${x.real ? "" : "（虚拟：" + (x.type || "未知") + "）"}${x.stats && Object.keys(x.stats).length ? "  " + st(x.stats) : ""}`);
+        const edges = o.calls.map(c => `  ${(byId.get(c.source) || {}).name} → ${(byId.get(c.target) || {}).name}${c.stats && Object.keys(c.stats).length ? "  " + st(c.stats) : ""}`);
+        return [`${o.scope === "global" ? "全局拓扑" : o.focus + " 的上下游"}（最近 ${o.range}）`, "服务：\n" + (lines.join("\n") || "  （无）"), "调用关系：\n" + (edges.join("\n") || "  （无）"), o.errors.length ? "未取到：" + o.errors.join("；") : ""].filter(Boolean).join("\n\n");
+      },
+    },
+    {
+      name: "skywalking_instances",
+      description: "查看一个服务的实例，以及某个实例的 JVM（CPU / 堆内存 / GC / 线程）和请求指标。不给 instance 只列实例。",
+      readOnly: true,
+      inputSchema: { type: "object", properties: { service: SERVICE_PROP, range: RANGE_PROP, instance: { type: "string", description: "实例名，不填只列出实例" } } },
+      run: async a => {
+        const service = pickService(a);
+        if (!a.instance) {
+          const o = await instances({ service, range: a.range });
+          return `${service} 的实例（${o.items.length}）\n` + (o.items.map(i => `  ${i.name}  ${i.language || ""}`).join("\n") || "  （无）");
+        }
+        const o = await instanceMetrics({ service, instance: a.instance, range: a.range });
+        const rows = Object.entries(o.metrics).map(([, m]) => `  ${m.title}：最新 ${m.unit === "bytes" ? Math.round(m.last / 1048576) + " MB" : n1(m.last) + (m.unit === "calls/min" ? "/min" : m.unit)}，平均 ${m.unit === "bytes" ? Math.round(m.avg / 1048576) + " MB" : n1(m.avg) + (m.unit === "calls/min" ? "/min" : m.unit)}`);
+        return [`${o.instance}（最近 ${o.range}）`, rows.join("\n") || "  （没有数据）", o.errors.length ? "未取到：" + o.errors.join("；") : ""].filter(Boolean).join("\n\n");
+      },
+    },
+    {
       name: "skywalking_traces",
       description: "查一个服务的链路列表，可只看出错的、或按耗时排序、设最小耗时。返回 trace id，详情用 skywalking_trace。",
       readOnly: true,
@@ -775,6 +1093,10 @@ serve({
         for (const s of t.spans.slice(0, 200)) {
           const keyTags = s.tags.filter(x => /^(http\.|db\.|rpc|status|error|mq\.|url|exception)/i.test(x.key)).slice(0, 3).map(x => `${x.key}=${x.value.slice(0, 80)}`).join(" ");
           lines.push(`${"  ".repeat(Math.min(s.depth, 20))}${s.error ? "✗ " : ""}${s.endpoint || s.component || s.type}  ${s.duration}ms  [${s.service}]${s.peer ? " → " + s.peer : ""}${keyTags ? "  " + keyTags : ""}`);
+        }
+        for (const x of (t.exceptions || []).slice(0, 5)) {
+          lines.push(`异常 [${x.service}] ${x.endpoint}: ${x.kind}${x.message ? " - " + x.message.slice(0, 200) : ""}`);
+          if (x.stack) lines.push(x.stack.split("\n").slice(0, 12).join("\n"));
         }
         return lines.join("\n");
       },

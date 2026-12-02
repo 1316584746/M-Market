@@ -4,7 +4,8 @@
  * 每个问题都带：位置（文件:行 / 端点 / 配置 / SQL）、证据、原因、修改步骤、代码对比、预期收益（和推算依据）。
  * 收益只用实测数据推算（并写明依据），推算不出来的就如实写「定性收益」，不编数字。
  */
-const { RULES, RULE_BY_ID, locateEndpoint, locateSql, maskLine } = require("./code.cjs");
+const { RULES, RULE_BY_ID, locateEndpoint, locateSql, locateFrame, maskLine } = require("./code.cjs");
+const { groupStacks, shortType } = require("./stacks.cjs");
 
 const DIMS = [
   { key: "availability", label: "可用性", weight: 20, hint: "服务能不能访问、实例是否健康、依赖组件是否正常" },
@@ -29,7 +30,7 @@ const median = a => {
 };
 const short = (s, n = 140) => (String(s).length > n ? String(s).slice(0, n) + "…" : String(s));
 
-function analyze({ target, http, sw, nacos, code, src }) {
+function analyze({ target, http, sw, nacos, code, logs, src }) {
   const findings = [];
   const checks = Object.fromEntries(DIMS.map(d => [d.key, []]));
   const seen = new Map();
@@ -157,7 +158,7 @@ function analyze({ target, http, sw, nacos, code, src }) {
 
   // ═════════ 错误 ═════════
   if (!sw || sw.serviceFound === false) {
-    skipAll("errors", sw && sw.serviceFound === false ? "SkyWalking 里没有叫 " + sw.service + " 的服务" + (sw.similar && sw.similar.length ? "，相近的有：" + sw.similar.join("、") : "") : src.sw.note || "没有配置 SkyWalking");
+    if (!logs) skipAll("errors", sw && sw.serviceFound === false ? "SkyWalking 里没有叫 " + sw.service + " 的服务" + (sw.similar && sw.similar.length ? "，相近的有：" + sw.similar.join("、") : "") : src.sw.note || "没有配置 SkyWalking");
   } else {
     const c = sw.cur;
     const slaNow = c.sla;
@@ -223,6 +224,9 @@ function analyze({ target, http, sw, nacos, code, src }) {
       });
     }
   }
+
+  // ═════════ 异常堆栈（日志 + 链路）═════════
+  exceptionSection({ logs, sw, idx, add, check });
 
   // ═════════ 性能 ═════════
   if (!sw || sw.serviceFound === false) skipAll("performance", "需要 SkyWalking 数据");
@@ -572,7 +576,7 @@ function analyze({ target, http, sw, nacos, code, src }) {
     check("observability", "链路采样", noTrace ? "warn" : "ok", noTrace ? "有流量（约 " + r1(sw.cur.cpm) + " 次/分）但没有取到任何链路" : "已采集（" + sw.slowTraces.length + " 条慢链路样本）");
     if (noTrace) add({ id: "obs-no-traces", dim: "observability", sev: "warn", source: "sw", title: "有流量但取不到链路（可能采样率过低或链路没存下来）", where: [{ type: "metric", label: "SkyWalking · queryBasicTraces" }], evidence: ["吞吐约 " + r1(sw.cur.cpm) + " 次/分，最近 1 小时没有任何链路"], why: "没有链路，出了慢请求和错误就没法定位到具体调用。", steps: ["检查 Agent 的 agent.sample_n_per_3_secs 是否设成了很小的值（-1 表示全采，建议至少保证错误链路全采）。", "确认 OAP 的链路存储（ES / 数据库）正常、没有写满或写入失败。"], benefit: { summary: "恢复链路后，本检查可以给出具体的慢 SQL / 慢调用定位。", basis: "定性收益。" } });
   }
-  const srcLabel = { http: "健康端点", sw: "SkyWalking", nacos: "Nacos", code: "代码目录" };
+  const srcLabel = { http: "健康端点", sw: "SkyWalking", nacos: "Nacos", code: "代码目录", log: "日志（SLS）" };
   for (const k of Object.keys(srcLabel)) {
     if (src[k] && src[k].state === "fail") {
       add({ id: "obs-source-failed", dim: "observability", sev: "warn", source: "meta", title: srcLabel[k] + " 这次没取到数据：" + src[k].note, where: [{ type: "metric", label: srcLabel[k] }], evidence: [src[k].note], why: "这个数据源出错了，所以它负责的那部分检查（见各维度里标「未检查」的项）这次没有做，评分只基于其他数据源。", steps: ["到「目标管理」里点该数据源的「测试连接」，按提示修正地址 / 账号 / 权限。", "修好后重新检查。"], benefit: { summary: "恢复后这个数据源负责的检查会补上，评分更完整。", basis: "定性收益。" } });
@@ -582,11 +586,11 @@ function analyze({ target, http, sw, nacos, code, src }) {
   if (sw && sw.serviceFound === false) {
     add({ id: "obs-sw-service-missing", dim: "observability", sev: "warn", source: "sw", title: "SkyWalking 里没有叫 " + sw.service + " 的服务", where: [{ type: "metric", label: "SkyWalking · " + sw.service }], evidence: [sw.similar && sw.similar.length ? "名字相近的有：" + sw.similar.join("、") : "服务列表里没有相近的名字"], why: "服务名对不上，或者这个服务没有接入 SkyWalking Agent（或最近没有流量），导致错误 / 性能 / 依赖分析都做不了。", steps: ["在 SkyWalking 页面确认这个服务的准确名称（agent.service_name），在「目标管理」里改成一致。", "没有接入的：给服务加上 -javaagent:skywalking-agent.jar，并设置 SW_AGENT_NAME。"], benefit: { summary: "接入后可以做错误、性能、慢 SQL、下游调用的细致分析。", basis: "定性收益。" } });
   }
-  const covered = [["健康端点", !!http], ["SkyWalking", !!sw && sw.serviceFound !== false], ["Nacos", !!nacos], ["代码目录", !!code]];
+  const covered = [["健康端点", !!http], ["SkyWalking", !!sw && sw.serviceFound !== false], ["Nacos", !!nacos], ["代码目录", !!code], ["日志（SLS）", !!logs]];
   const miss = covered.filter(x => !x[1]).map(x => x[0]);
   check("observability", "检查数据源覆盖度", miss.length >= 2 ? "warn" : "ok", covered.map(x => x[0] + (x[1] ? " ✓" : " ✗")).join("，"));
   if (miss.length >= 2) {
-    const adds = { 健康端点: "组件健康、JVM 内存 / GC / 线程 / 连接池（资源维度）", SkyWalking: "成功率、响应时间、慢端点、慢 SQL、N+1、下游调用（性能 / 错误 / 依赖维度）", Nacos: "实例健康、上下线、权重和配置风险（可用性 / 配置维度）", 代码目录: "代码和配置里的隐患，直接给出文件和行号（代码维度）" };
+    const adds = { "日志（SLS）": "最近的 ERROR 异常堆栈：按异常类型聚合，给出次数、首次出现时间和对应的代码位置（错误维度）", 健康端点: "组件健康、JVM 内存 / GC / 线程 / 连接池（资源维度）", SkyWalking: "成功率、响应时间、慢端点、慢 SQL、N+1、下游调用（性能 / 错误 / 依赖维度）", Nacos: "实例健康、上下线、权重和配置风险（可用性 / 配置维度）", 代码目录: "代码和配置里的隐患，直接给出文件和行号（代码维度）" };
     add({ id: "obs-coverage", dim: "observability", kind: "optimize", sev: "info", source: "meta", title: "还有 " + miss.length + " 个数据源没有接入：" + miss.join("、"), where: miss.map(x => ({ type: "metric", label: x })), evidence: miss.map(x => x + " 能提供：" + adds[x]), why: "数据源越全，检查越细：很多结论（比如慢 SQL 对应的代码位置）需要几个数据源互相印证。", steps: ["到「目标设置」里补充对应的地址 / 目录，保存后重新检查。"], benefit: { summary: "每接入一个数据源，就多覆盖 1~3 个检查维度。", basis: "定性收益。" } });
   }
 
@@ -617,8 +621,25 @@ function analyze({ target, http, sw, nacos, code, src }) {
   const all = Object.values(checks).flat();
   const c = sw && sw.cur;
   const summary = summarize({ score, grade, dims, findings, crit, capped: score != null && crit >= 1 });
+  // 只接了部分数据源时要明说：评分只基于有数据的维度，别让人以为是完整体检
+  const unscored = dims.filter(d => d.score == null);
+  const lacking = Object.keys(srcLabel).filter(k => !src[k] || src[k].state !== "ok").map(k => srcLabel[k]);
+  const runtimeDims = ["availability", "errors", "performance", "resources", "dependencies"];
+  const noRuntime = runtimeDims.every(k => dims.find(d => d.key === k).score == null);
+  const partial = unscored.length
+    ? {
+        scored: dims.length - unscored.length,
+        total: dims.length,
+        unchecked: unscored.map(d => d.label),
+        missing: lacking,
+        staticOnly: noRuntime,
+        note: (noRuntime ? "本次只做了静态扫描（代码和配置），没有检查服务的运行状态。" : "本次只检查了 " + (dims.length - unscored.length) + " / " + dims.length + " 个维度。") + "评分只基于有数据的维度，不代表服务整体健康。未检查：" + unscored.map(d => d.label).join("、") + (lacking.length ? "；补充接入 " + lacking.join("、") + " 后可以检查更多。" : "。"),
+      }
+    : null;
+  if (partial) summary.verdict = (partial.staticOnly ? "（仅静态扫描）" : "（部分维度）") + summary.verdict;
   return {
     score, grade, capped: score != null && crit >= 1,
+    partial,
     summary,
     dims, findings,
     counts: { critical: crit, warn: findings.filter(f => f.sev === "warn").length, info: findings.filter(f => f.sev === "info").length, optimize: findings.filter(f => f.kind === "optimize").length, passed: all.filter(x => x.status === "ok").length, checks: all.filter(x => x.status !== "skip").length, skipped: all.filter(x => x.status === "skip").length },
@@ -631,6 +652,98 @@ function analyze({ target, http, sw, nacos, code, src }) {
       instances: nacos && nacos.serviceFound ? { total: nacos.instances.length, healthy: nacos.instances.filter(i => i.healthy && i.enabled).length } : null,
     },
   };
+}
+
+// 常见异常：为什么会这样、先查什么。没有命中的用通用说明
+const EXC_HINTS = [
+  [/NullPointerException/, "对象是 null 时调用了它的方法或字段。通常是上游没传、查询没查到数据、或者 Map / 配置里取不到值，代码没有判空。", ["看堆栈指向的那一行，找出哪个变量是 null（Java 14+ 的异常消息里会直接写 \"because xxx is null\"）。", "从源头确认这个值为什么会是 null：入参没传、数据库没查到、下游返回了空。", "按业务含义处理：不该为空的在入口校验并返回明确错误；可以为空的用 Optional / 默认值。"]],
+  [/SQLException|DataAccessException|BadSqlGrammar|SQLSyntaxError|MyBatisSystemException|PersistenceException/, "数据库操作失败：SQL 写错、表字段对不上、连接断了或超时。", ["把堆栈里的 SQL 和报错信息（Unknown column / Table doesn't exist / Deadlock）一起看，先判断是语法 / 结构问题还是连接 / 锁问题。", "结构问题：对照最近的发布，看表结构变更有没有同步到这个环境。", "连接 / 锁问题：看慢 SQL、连接池是否耗尽、有没有长事务。"]],
+  [/DuplicateKey|DataIntegrityViolation|ConstraintViolation/, "违反唯一约束或数据完整性：重复提交、并发写入同一条数据，或者字段超长 / 缺失。", ["确认冲突的唯一键是哪个字段，是业务重复提交还是并发。", "重复提交：接口做幂等（唯一请求号 / 先查后写加唯一索引兜底），捕获该异常后按「已存在」处理。", "字段超长 / 为空：入口校验，并核对表结构和实体是否一致。"]],
+  [/SocketTimeout|ConnectTimeout|ReadTimeout|TimeoutException|ResourceAccessException|ConnectException|NoRouteToHost|UnknownHost|FeignException|HttpHostConnect|SocketException|ConnectionPoolTimeout/, "调用下游（HTTP / RPC / Redis / 数据库）超时或连不上。常见原因：下游变慢或不可用、没设超时、网络或域名问题、连接池耗尽。", ["先看下游自己是否健康（它的健康检查、SkyWalking 链路）。", "调用处补上连接 / 读取超时和有限次重试，并准备降级（缓存、默认值、友好提示）。", "超时集中在某个时间点的，对照发布、Nacos 配置变更和下游发布。"]],
+  [/OutOfMemoryError/, "JVM 内存不够：堆太小、有对象泄漏、或一次性加载了太多数据。", ["看 GC 日志和堆使用趋势，判断是缓慢增长（泄漏）还是瞬间飙高（大查询 / 大文件）。", "加 -XX:+HeapDumpOnOutOfMemoryError，下次出现时用 MAT 分析占用最大的对象。", "查询和导出一律分页 / 流式处理，不要一次性 findAll。"]],
+  [/StackOverflowError/, "方法递归太深或循环调用，栈被耗尽。", ["看堆栈里重复出现的方法，找出递归没有终止或互相调用的地方。", "加终止条件，或改成循环；检查 toString / equals / JSON 序列化是否有对象循环引用。"]],
+  [/NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|LinkageError|AbstractMethodError/, "类找不到或版本不一致：依赖缺失、版本冲突、或者部署包不完整。", ["用 mvn dependency:tree 找出同一个依赖的多个版本，统一版本。", "确认部署的包和打包的是同一份，没有只更新了一部分 jar。"]],
+  [/ClassCastException/, "类型转换失败：多半是泛型擦除后拿到了别的类型，或者 JSON / Map 反序列化后直接强转。", ["看堆栈指向的强转语句，打印实际类型。", "用明确的 DTO 反序列化，不要依赖 Object / Map 强转；必要时先 instanceof 判断。"]],
+  [/IndexOutOfBounds|ArrayIndexOutOfBounds|StringIndexOutOfBounds|NoSuchElement/, "下标越界或集合为空时取元素。", ["取元素前先判断大小 / isEmpty；确认空集合是正常情况还是上游出了问题。"]],
+  [/ConcurrentModificationException/, "遍历集合的同时在修改它（或多线程共用了非线程安全的集合）。", ["遍历时不要增删元素，改用 Iterator.remove / removeIf，或先复制再遍历。", "多线程共享的集合换成 ConcurrentHashMap / CopyOnWriteArrayList，或加锁。"]],
+  [/HttpMessageNotReadable|JsonParseException|JsonMappingException|MismatchedInput|InvalidFormatException|NumberFormatException|DateTimeParseException/, "请求参数或 JSON 格式不对（多半是调用方传错了）。", ["看消息里的字段名和值，确认是调用方传错还是接口定义变了。", "入口做参数校验并返回 400 和明确提示，而不是抛 500。"]],
+  [/Redis|Lettuce|JedisConnection|RedisCommandTimeout|RedisSystemException/, "Redis 连接或命令失败：超时、连接数满、主从切换或大 key 阻塞。", ["看 Redis 自身的监控（连接数、慢日志、内存）。", "客户端设置命令超时和连接池上限，缓存失败时降级读库而不是直接报错。"]],
+  [/AccessDenied|AuthenticationException|UnauthorizedException|InvalidToken|JwtException|ExpiredJwt/, "鉴权失败：令牌过期、权限不足或配置不一致。", ["确认是正常的未登录 / 过期（应返回 401 / 403 而不是堆栈），还是密钥配置不一致。", "这类预期内的异常不要用 ERROR 级别记堆栈，避免淹没真正的问题。"]],
+  [/IllegalArgumentException|IllegalStateException|BizException|BusinessException|ServiceException/, "业务校验或状态检查没通过。", ["确认这是预期内的业务错误还是 bug；预期内的返回明确错误码并只记 WARN，不要打完整堆栈。", "bug 则写一个能复现的用例再修。"]],
+];
+
+const CRITICAL_EXC = /OutOfMemoryError|StackOverflowError|NoClassDefFoundError|LinkageError|NoSuchMethodError/;
+const ago = ms => (ms ? new Date(ms).toISOString().slice(0, 19).replace("T", " ") + "Z" : "");
+
+/** 异常堆栈：日志里的 ERROR 堆栈和 SkyWalking 错误链路 span 里的堆栈，按根因异常 + 业务代码第一帧聚合，并定位到源码 */
+function exceptionSection({ logs, sw, idx, add, check }) {
+  const swOk = sw && sw.serviceFound !== false;
+  const items = [];
+  if (logs) for (const it of logs.items) items.push({ text: it.text, time: it.time, source: "log" });
+  let traceStacks = 0;
+  if (swOk) for (const t of sw.traces) for (const e of t.errors) if (e.stack) { traceStacks++; items.push({ text: e.stack, time: 0, source: "trace", ref: t.traceId }); }
+  if (logs) check("errors", "最近 " + logs.windowMin + " 分钟的 ERROR 日志", logs.lines ? "warn" : "ok", logs.lines ? logs.lines + " 行" + (logs.truncated ? "（只读了最新的一部分）" : "") : "没有 ERROR 日志（查询：" + short(logs.query, 60) + "）");
+  if (!logs && !traceStacks) {
+    if (swOk && sw.traces.some(t => t.errors.length)) check("errors", "异常堆栈", "info", "SkyWalking 的错误链路里没有带堆栈（Agent 没记录或被截断）；接入日志（SLS）后可以做完整的堆栈分析");
+    else if (swOk) check("errors", "异常堆栈", "skip", "没有接入日志，链路里也没有错误堆栈");
+    return;
+  }
+  const mask = s => String(s).split("\n").map(maskLine).join("\n");
+  const g = groupStacks(items, { top: 12, mask });
+  if (logs && logs.lines > 0 && g.total === 0) {
+    check("errors", "ERROR 日志里的堆栈", "warn", logs.lines + " 行 ERROR 日志里没有解析出异常堆栈");
+    add({
+      id: "err-log-no-stack", dim: "errors", sev: "warn", source: "log", title: "ERROR 日志都没带异常堆栈（" + logs.lines + " 行），出了错没法定位到代码",
+      where: [{ type: "metric", label: "日志 · " + logs.project + "/" + logs.logstore }],
+      evidence: ["最近 " + logs.windowMin + " 分钟读到 " + logs.lines + " 行 ERROR 日志，一个堆栈也没解析出来", "示例：" + short(String((logs.items[0] || {}).text || "").replace(/\s+/g, " "), 200)],
+      why: "日志里只有一句话没有堆栈，看不出是哪一行代码抛的、根因是什么。常见写法是 log.error(e.getMessage()) 或 log.error(\"失败\" + e)，异常对象没有作为最后一个参数传进去。",
+      steps: ["在「代码」维度里看「log.error 没有带堆栈」的命中位置，逐个改成 log.error(\"说明 {}\", id, e)。", "确认日志框架没有关闭堆栈输出（logback 的 %ex / %throwable 没被去掉，也没有用 %m%n 之外的自定义截断）。", "如果日志在采集时被拆成多行，在 Logtail 里配置多行日志的首行正则，让一个异常堆栈保持在同一条日志里。"],
+      code: { lang: "java", before: "log.error(\"推送失败 \" + e.getMessage());", after: "log.error(\"推送失败 studentId={}\", studentId, e);" },
+      benefit: { summary: "有堆栈后每个错误都能直接定位到代码行，排查从「猜」变成「看」；本检查也能自动聚合并给出修改建议。", basis: "定性收益。" },
+    });
+    return;
+  }
+  if (!g.total) {
+    if (traceStacks) check("errors", "异常堆栈", "ok", "没有解析出异常");
+    return;
+  }
+  const worst = g.groups[0];
+  const crit = g.groups.some(x => CRITICAL_EXC.test(x.type));
+  check("errors", "异常堆栈（" + g.kinds + " 类，共 " + g.total + " 次）", crit || worst.count >= 20 ? "bad" : "warn", g.groups.slice(0, 3).map(x => x.shortType + " ×" + x.count + (x.frame ? " @ " + x.frame.cls.split(".").pop() + "." + x.frame.method + (x.frame.line ? ":" + x.frame.line : "") : "")).join("；"));
+  const from = [logs ? "日志" : "", traceStacks ? "链路" : ""].filter(Boolean).join(" + ");
+  for (const x of g.groups.slice(0, 6)) {
+    const f = x.frame;
+    const loc = idx && f && f.inApp ? locateFrame(idx, f) : null;
+    const where = [];
+    if (loc) where.push({ type: "code", label: loc.file + ":" + loc.line, file: loc.file, line: loc.line, note: (loc.note || "抛出位置（堆栈里业务代码的第一帧）") + (loc.ambiguous ? "；有同名文件，已选包名最接近的" : ""), snippet: loc.snippet });
+    else if (f) where.push({ type: "metric", label: f.cls + "." + f.method + (f.line ? ":" + f.line : ""), note: idx ? (f.inApp ? "在代码目录里没找到这个类（可能在别的模块）" : "堆栈里没有业务代码，是框架内部抛出的") : "配置「代码目录」后会直接定位到文件和行号" });
+    else where.push({ type: "metric", label: x.type });
+    const hint = EXC_HINTS.find(h => h[0].test(x.type) || h[0].test(x.outer || ""));
+    const sev = CRITICAL_EXC.test(x.type) ? "critical" : x.count >= 3 || loc ? "warn" : "info";
+    const ev = [
+      "共 " + x.count + " 次（占本次读到的 " + g.total + " 个堆栈的 " + Math.round((x.count / g.total) * 100) + "%），来源：" + (x.sources.map(s => (s === "log" ? "日志" : "链路")).join("、") || from),
+      x.first ? "首次出现 " + ago(x.first) + (x.last && x.last !== x.first ? "，最近一次 " + ago(x.last) : "") : "",
+      x.outer ? "外层包装的是 " + shortType(x.outer) + "，真正的根因是 " + x.shortType : "",
+      x.rawMessage ? "信息：" + short(x.rawMessage, 200) : "",
+      f ? "业务代码第一帧：" + f.cls + "." + f.method + (f.file ? "(" + f.file + ":" + f.line + ")" : "") : "",
+      x.refs.length ? "示例链路：" + x.refs.join("、") : "",
+    ].filter(Boolean);
+    const steps = [
+      loc ? "打开 " + loc.file + ":" + loc.line + "，这是堆栈里业务代码的第一帧，异常是从这一行（或这一行调用的方法）抛出的。" : "在代码里搜索 " + (f ? f.cls.split(".").pop() + "." + f.method : x.shortType) + "，找到抛出位置。",
+      ...(hint ? hint[2] : ["看示例堆栈最下面的 Caused by（根因），不要只看最外层的包装异常。", "确认这是预期内的业务错误还是 bug：预期内的返回明确的错误码并只记 WARN；bug 则写一个能复现的用例再修。"]),
+      "修复后在日志平台给这个异常类型建一条告警（出现次数 > 0 或突增），再次出现时能第一时间知道。",
+    ];
+    add({
+      id: "err-exception", dim: "errors", sev, source: x.sources.includes("log") ? "log" : "sw", cat: "异常堆栈",
+      title: "异常 " + x.shortType + (x.outer ? "（外层 " + shortType(x.outer) + "）" : "") + " 出现 " + x.count + " 次" + (f ? "，位于 " + f.cls.split(".").pop() + "." + f.method : ""),
+      where, evidence: ev,
+      why: hint ? hint[1] : "这个异常反复出现，说明有一类请求稳定地走到了同一处失败的代码。把它修掉，错误日志和失败请求会一起减少。",
+      steps,
+      stack: x.stack,
+      benefit: { summary: "这类异常共 " + x.count + " 次，约占读到的堆栈的 " + Math.round((x.count / g.total) * 100) + "%；修复后对应的失败请求和 ERROR 日志会消失。", basis: "按「读到的堆栈」里的占比推算（" + from + "，共 " + g.total + " 个堆栈）；假设该异常可以被修复。" },
+    });
+  }
+  if (g.kinds > 6) check("errors", "更多异常类型", "info", "还有 " + (g.kinds - 6) + " 类异常没有逐个展开，先处理上面的几类");
 }
 
 /** 报告开头的「结论」：一句话判断、最弱的维度、最该先做的几件事、改动小收益大的优化 */
@@ -694,6 +807,7 @@ function toMarkdown(rep) {
   const L = [];
   const sevName = { critical: "严重", warn: "警告", info: "建议" };
   L.push("# 服务健康检查报告：" + rep.name, "", "- 时间：" + new Date(rep.at).toISOString().replace("T", " ").slice(0, 19) + "Z", "- 综合评分：**" + (rep.score == null ? "—" : rep.score) + "（" + rep.grade + "）**" + (rep.capped ? "（存在严重问题，总分已封顶）" : ""), "- 问题：严重 " + rep.counts.critical + " · 警告 " + rep.counts.warn + " · 建议 " + rep.counts.info + "；优化点 " + rep.counts.optimize + "；通过 " + rep.counts.passed + " 项", "");
+  if (rep.partial) L.push("> **注意：** " + rep.partial.note, "");
   if (rep.summary) {
     L.push("## 结论", "", rep.summary.headline + "。" + rep.summary.verdict, "");
     if (rep.summary.weakest.length) L.push("最弱的维度：" + rep.summary.weakest.map(w => w.label + " " + w.score).join("、"), "");
@@ -711,6 +825,7 @@ function toMarkdown(rep) {
     if (f.evidence.length) L.push("**证据**", ...f.evidence.map(e => "- " + String(e).split("\n").join(" ")), "");
     L.push("**原因**：" + f.why, "");
     if (f.steps.length) L.push("**怎么改**", ...f.steps.map((s, i) => i + 1 + ". " + s.split("\n").join("\n   ")), "");
+    if (f.stack) L.push("**示例堆栈**", "```", f.stack, "```", "");
     if (f.code) L.push("**改前**", "```" + (f.code.lang || ""), f.code.before, "```", "**改后**", "```" + (f.code.lang || ""), f.code.after, "```", "");
     L.push("**预期收益**：" + f.benefit.summary, f.benefit.basis ? "（依据：" + f.benefit.basis + "）" : "", "");
   };
@@ -724,7 +839,7 @@ function toMarkdown(rep) {
   return L.join("\n");
 }
 
-const SRC_LABEL = { http: "健康端点 / Actuator", sw: "SkyWalking", nacos: "Nacos", code: "代码目录" };
+const SRC_LABEL = { http: "健康端点 / Actuator", sw: "SkyWalking", nacos: "Nacos", code: "代码目录", log: "日志（SLS）" };
 const NOTES = [
   "代码和配置检查是按行匹配的静态规则，结果是「疑似问题」，需要结合上下文判断，可能有误报，也可能漏掉不符合规则的写法。",
   "SkyWalking 数据窗口：当前对比使用最近 30 分钟与前 30 分钟；慢 / 错误链路取最近 1 小时的抽样；告警取最近 24 小时。",

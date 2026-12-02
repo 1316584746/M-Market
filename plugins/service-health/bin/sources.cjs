@@ -330,18 +330,41 @@ async function swCheck(s, svcName) {
   }
 
   // 链路：错误、慢
-  const traceQ = (state, order, size) => `{ queryBasicTraces(condition: { serviceId: ${q(serviceId)}, queryDuration: ${wide.gql}, traceState: ${state}, queryOrder: ${order}, paging: { pageNum: 1, pageSize: ${size}, needTotal: true } }) { traces { segmentId endpointNames duration start isError traceIds } } }`;
+  // 链路查询在不同版本的 OAP 上写法有差异（时间粒度、needTotal），会回 400：依次换写法再试，都不行才报错
+  const secFmt = ms => {
+    const d = new Date(ms + tz * 60000);
+    return d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate()) + " " + p2(d.getUTCHours()) + p2(d.getUTCMinutes()) + p2(d.getUTCSeconds());
+  };
+  const secWide = `{ start: ${q(secFmt(now - 60 * MIN))}, end: ${q(secFmt(now))}, step: SECOND }`;
+  const traceQ = (state, order, size, dur, total) => `{ queryBasicTraces(condition: { serviceId: ${q(serviceId)}, queryDuration: ${dur}, traceState: ${state}, queryOrder: ${order}, paging: { pageNum: 1, pageSize: ${size}${total ? ", needTotal: true" : ""} } }) { traces { segmentId endpointNames duration start isError traceIds } } }`;
   const mapTrace = t => ({ traceId: String((t.traceIds && t.traceIds[0]) || ""), endpoint: String((t.endpointNames && t.endpointNames[0]) || ""), duration: Number(t.duration) || 0, start: Number(t.start) || 0, error: !!t.isError });
-  const [errTraces, slowTraces] = await Promise.all([
-    safe("错误链路", async () => ((await gql(traceQ("ERROR", "BY_START_TIME", 30))).queryBasicTraces?.traces || []).map(mapTrace).filter(t => t.traceId), []),
-    safe("慢链路", async () => ((await gql(traceQ("ALL", "BY_DURATION", 10))).queryBasicTraces?.traces || []).map(mapTrace).filter(t => t.traceId), []),
-  ]);
+  const queryTraces = async (state, order, size) => {
+    const variants = [traceQ(state, order, size, wide.gql, true), traceQ(state, order, size, secWide, true), traceQ(state, order, size, wide.gql, false), traceQ(state, order, size, secWide, false)];
+    let last;
+    for (const v of variants) {
+      try {
+        return ((await gql(v)).queryBasicTraces?.traces || []).map(mapTrace).filter(t => t.traceId);
+      } catch (e) {
+        last = e;
+        if (!/Validation|Cannot query|undefined|syntax|invalid|HTTP 400|400/i.test(String(e.message))) throw e;
+      }
+    }
+    throw last;
+  };
+  const [errTraces, slowTraces] = await Promise.all([safe("错误链路", () => queryTraces("ERROR", "BY_START_TIME", 30), []), safe("慢链路", () => queryTraces("ALL", "BY_DURATION", 10), [])]);
   const picked = [];
-  for (const t of [...slowTraces.slice(0, 3), ...errTraces.slice(0, 2)]) if (!picked.some(x => x.traceId === t.traceId)) picked.push(t);
+  for (const t of [...slowTraces.slice(0, 3), ...errTraces.slice(0, 6)]) if (!picked.some(x => x.traceId === t.traceId)) picked.push(t);
   const traceDetails = [];
   await Promise.all(picked.map(async t => {
     const d = await safe("链路 " + t.traceId.slice(0, 12), async () => {
-      const r = await gql(`{ queryTrace(traceId: ${q(t.traceId)}) { spans { segmentId spanId parentSpanId serviceCode startTime endTime endpointName type peer component isError layer tags { key value } logs { time data { key value } } } } }`, 40000);
+      const body = extra => `{ queryTrace(traceId: ${q(t.traceId)}) { spans { segmentId spanId parentSpanId serviceCode startTime endTime endpointName type peer component isError ${extra} tags { key value } logs { time data { key value } } } } }`;
+      let r;
+      try {
+        r = await gql(body("layer"), 40000);
+      } catch (e) {
+        if (!/layer|Cannot query|Validation|undefined|400/i.test(String(e.message))) throw e;
+        r = await gql(body(""), 40000); // 老版本的 Span 没有 layer 字段
+      }
       return (r.queryTrace && r.queryTrace.spans) || [];
     }, []);
     if (d.length) traceDetails.push(analyzeTrace(t, d));
@@ -403,8 +426,12 @@ function analyzeTrace(t, spans) {
       peers.set(s.peer, o);
     }
     if (s.isError) {
-      const log = (s.logs || []).flatMap(l => l.data || []).find(d => /message|error\.kind|stack/i.test(d.key));
-      errors.push({ service: String(s.serviceCode || ""), endpoint: String(s.endpointName || ""), peer: String(s.peer || ""), message: String((log && log.value) || tagOf(s, "http.status_code") || "").slice(0, 300), type: s.type });
+      const data = (s.logs || []).flatMap(l => l.data || []);
+      const log = data.find(d => /^message$/i.test(d.key)) || data.find(d => /message|error\.kind/i.test(d.key));
+      // SkyWalking Agent 把异常堆栈放在 span 日志的 stack 字段里；没有这个字段就找任何看起来像堆栈的值
+      const stackLog = data.find(d => /^stack$/i.test(d.key)) || data.find(d => /\n\s*at\s+[\w$.]+\(/.test(String(d.value || "")) || /\\n\s*(\\t)?at\s+[\w$.]+\(/.test(String(d.value || "")));
+      const kind = data.find(d => /^error\.kind$/i.test(d.key));
+      errors.push({ service: String(s.serviceCode || ""), endpoint: String(s.endpointName || ""), peer: String(s.peer || ""), message: String((log && log.value) || tagOf(s, "http.status_code") || (kind && kind.value) || "").slice(0, 300), kind: kind ? String(kind.value).slice(0, 200) : "", stack: stackLog ? String(stackLog.value).slice(0, 8000) : "", type: s.type });
     }
   }
   const db = [...dbMap.values()].sort((a, b) => b.totalMs - a.totalMs).slice(0, 8);
@@ -503,7 +530,7 @@ async function nacosCheck(n, svcName) {
   // 配置：这个服务名相关的（以及用户指定的 Data ID），只跑配置规则
   const wanted = new Map();
   await safe("配置列表", async () => {
-    const r = await get("/v1/cs/configs", { search: "blur", dataId: name, group: "", pageNo: 1, pageSize: 20, tenant: ns });
+    const r = await get("/v1/cs/configs", { search: "blur", dataId: "*" + name + "*", group: "", pageNo: 1, pageSize: 20, tenant: ns });
     for (const c of (r.json && r.json.pageItems) || []) wanted.set(c.group + "\u0001" + c.dataId, { dataId: String(c.dataId), group: String(c.group) });
     for (const id of String(n.dataIds || "").split(/[,\s]+/).filter(Boolean).slice(0, 10)) if (![...wanted.values()].some(w => w.dataId === id)) wanted.set(group + "\u0001" + id, { dataId: id, group });
   });

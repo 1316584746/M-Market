@@ -420,10 +420,16 @@ const pageShape = (j, map) => {
 async function configList(p) {
   const ns = nsId(p.ns ?? cfg.get().namespace);
   const { pageNo, pageSize } = pageOf(p);
+  const blur = p.mode !== "accurate";
+  // Nacos 的模糊查询只认 * 通配符：「ca-」会被当成精确匹配 → 什么都查不到。网页是在两头自动补 *，这里照做（用户自己写了 * 就尊重）
+  const like = v => {
+    const s = opt(v, 256);
+    return blur && s && !s.includes("*") ? "*" + s + "*" : s;
+  };
   const query = {
-    search: p.mode === "accurate" ? "accurate" : "blur",
-    dataId: opt(p.dataId, 256),
-    group: opt(p.group, 256),
+    search: blur ? "blur" : "accurate",
+    dataId: like(p.dataId),
+    group: like(p.group),
     appName: opt(p.appName, 128),
     config_tags: opt(p.tags, 256),
     pageNo,

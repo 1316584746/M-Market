@@ -143,7 +143,9 @@ export async function startMockNacos(opts = {}) {
             return send(200, c.content);
           }
           const accurate = params.search === "accurate";
-          const match = (val, pat) => !pat || (accurate ? val === pat : val.toLowerCase().includes(pat.replace(/\*/g, "").toLowerCase()));
+          // 和真正的 Nacos 一致：模糊查询只认 * 通配符（* → %），没有 * 就等于精确匹配
+          const like = (val, pat) => new RegExp("^" + pat.split("*").map(x => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i").test(val);
+          const match = (val, pat) => !pat || (accurate ? val === pat : pat.includes("*") ? like(val, pat) : val === pat);
           const all = [...configs.values()].filter(c => c.tenant === ns && match(c.dataId, params.dataId) && match(c.group, params.group) && (!params.appName || c.appName === params.appName));
           const size = Number(params.pageSize) || 20;
           const no = Number(params.pageNo) || 1;

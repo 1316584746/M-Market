@@ -95,6 +95,7 @@ function finding(rep, f, idx) {
   if (f.evidence.length) h += "<h4>证据</h4><ul>" + f.evidence.map(e => "<li>" + fmt(e) + "</li>").join("") + "</ul>";
   h += "<h4>为什么是问题</h4><div>" + fmt(f.why) + "</div>";
   if (f.steps.length) h += "<h4>怎么改（按顺序）</h4><ol>" + f.steps.map(s => "<li>" + fmt(s) + "</li>").join("") + "</ol>";
+  if (f.stack) h += "<h4>示例堆栈</h4><pre>" + esc(f.stack) + "</pre>";
   if (f.code) h += '<h4>改前 / 改后</h4><div class="cmp"><div class="bf"><b>改前</b><pre>' + esc(f.code.before) + '</pre></div><div class="af"><b>改后</b><pre>' + esc(f.code.after) + "</pre></div></div>";
   h += '<div class="bn"><b>预期收益</b>　' + fmt(f.benefit.summary) + (f.benefit.basis ? "<small>推算依据：" + esc(f.benefit.basis) + "</small>" : "") + "</div></section>";
   return h;
@@ -109,6 +110,7 @@ function toHtml(rep) {
   let h = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>服务健康检查报告 · ' + esc(rep.name) + "</title><style>" + CSS + '</style></head><body><div class="page">';
   h += '<div class="cover">' + ring(rep.score, rep.grade) + '<div style="flex:1;min-width:260px"><h1>服务健康检查报告</h1><div class="meta"><b>' + esc(rep.name) + "</b>" + (rep.service && rep.service !== rep.name ? "　服务名 " + esc(rep.service) : "") + "　·　检查时间 " + when(rep.at) + "　·　用时 " + (rep.ms / 1000).toFixed(1) + " 秒</div>" +
     '<div class="vd"><b>' + esc(S.headline) + "</b>。" + esc(S.verdict) + (rep.capped ? "（存在严重问题，总分已封顶）" : "") + '</div><div class="pills"><span class="pill c">严重 ' + c.critical + '</span><span class="pill w">警告 ' + c.warn + '</span><span class="pill i">建议 ' + c.info + '</span><span class="pill o">其中优化点 ' + c.optimize + '</span><span class="pill p">通过 ' + c.passed + " / " + c.checks + " 项</span></div></div></div>";
+  if (rep.partial) h += '<div style="margin:12px 0 0;padding:10px 14px;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e"><b>注意：</b>' + esc(rep.partial.note) + "</div>";
   h += "<h2>1. 结论</h2><div class=\"card\">";
   if (S.weakest.length) h += "<div>最弱的维度：" + S.weakest.map(w => "<b>" + esc(w.label) + "</b>（" + w.score + " 分）").join("、") + "。</div>";
   if (rep.facts) h += '<div style="margin:10px 0">' + kpiList(rep.facts) + "</div>";

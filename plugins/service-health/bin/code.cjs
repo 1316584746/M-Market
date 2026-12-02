@@ -280,6 +280,97 @@ const RULES = [
     basis: "定性收益。",
   },
   {
+    id: "throw-lose-cause", dim: "code", kind: "issue", sev: "warn", cat: "可观测性",
+    title: "重新抛异常时丢了原始异常（堆栈断了）",
+    applies: f => f.isJava && !f.isTest,
+    find(f) {
+      const out = [];
+      f.lines.forEach((s, i) => {
+        if (isComment(s)) return;
+        if (!/\bthrow\s+new\s+\w+(Exception|Error)\s*\(/.test(s) || !/\b(e|ex|exception|t|err|throwable)\.(getMessage|toString)\s*\(\s*\)/.test(s)) return;
+        if (/,\s*(e|ex|exception|t|err|throwable)\s*\)\s*;/.test(s)) return; // 已经把原异常当 cause 传了
+        out.push(i);
+      });
+      return out;
+    },
+    why: "new XxxException(e.getMessage()) 只带走了一句话，原始异常的类型和堆栈都丢了。线上日志里只能看到「包装后的异常从哪一行抛的」，看不到真正出错的那一行，排查要靠猜。",
+    steps: [
+      "把原始异常作为 cause 传进去：new BizException(\"说明\", e)（构造方法没有这个参数就加一个）。",
+      "不要同时「打日志又抛出」，选一处：在最外层统一打日志，里面只包装并抛出。",
+      "全局异常处理器（@ControllerAdvice）里用 log.error(\"...\", e) 打完整堆栈。",
+    ],
+    before: "} catch (Exception e) {\n    throw new BizException(\"推送失败：\" + e.getMessage());\n}",
+    after: "} catch (Exception e) {\n    throw new BizException(\"推送 CRM 失败 studentId=\" + studentId, e);   // cause 保留，堆栈完整\n}",
+    benefit: "日志里能看到「Caused by: 真正出错的异常和它的行号」，定位时间从「加日志重现」缩短到「看一眼堆栈」。",
+    basis: "定性收益。",
+  },
+  {
+    id: "catch-throwable", dim: "code", kind: "issue", sev: "warn", cat: "稳定性",
+    title: "catch (Throwable / Error) 把 OOM、栈溢出等严重错误也吞了",
+    applies: f => f.isJava && !f.isTest,
+    find: f => lineHits(f, /\bcatch\s*\(\s*(final\s+)?(Throwable|Error|OutOfMemoryError|StackOverflowError)\s+\w+\s*\)/),
+    why: "Throwable 包含 OutOfMemoryError、StackOverflowError 这类 JVM 已经不健康的错误。捕获后继续运行，进程会处于「半死不活」的状态（线程没了、内存不足），表现为越来越慢直到整体卡死，而且日志里往往没有线索。",
+    steps: [
+      "把 catch (Throwable t) 改成 catch (Exception e)，只处理业务能处理的异常。",
+      "确实要兜底（比如线程池任务不能因为异常退出）：打完整堆栈并上报告警，对 OutOfMemoryError 这类不要吞，直接再抛出。",
+      "JVM 参数加 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=…，OOM 时自动留现场。",
+    ],
+    before: "try {\n    run();\n} catch (Throwable t) {\n    log.warn(\"ignore\");\n}",
+    after: "try {\n    run();\n} catch (Exception e) {\n    log.error(\"任务执行失败 id={}\", id, e);\n}   // Error 不吞，交给 JVM / 监控处理",
+    benefit: "严重错误不再被悄悄吞掉，故障能被监控及时发现，而不是拖成「慢慢变卡」。",
+    basis: "定性收益。",
+  },
+  {
+    id: "catch-return-default", dim: "code", kind: "issue", sev: "warn", cat: "稳定性",
+    title: "catch 里只返回默认值（null / false / 0），异常和堆栈都没留下",
+    applies: f => f.isJava && !f.isTest,
+    find(f) {
+      const out = [];
+      f.lines.forEach((s, i) => {
+        if (isComment(s) || !/\bcatch\s*\([^)]*\)\s*\{\s*$/.test(s)) return;
+        let end = -1; // catch 块很短：往下找第一个以 } 开头的行
+        for (let k = i + 1; k < f.lines.length && k <= i + 7; k++) if (/^\s*\}/.test(f.lines[k])) { end = k; break; }
+        if (end < 0) return;
+        const body = f.lines.slice(i + 1, end).join("\n");
+        if (/\breturn\s+(null|false|true|0|-1|Collections\.empty\w*\(\)|new\s+\w+(<[^>]*>)?\(\))\s*;/.test(body) && !/\b(log|logger|LOG)\s*\.|throw\b|printStackTrace|Sentry|report/i.test(body)) out.push(i);
+      });
+      return out;
+    },
+    why: "出错后悄悄返回 null/false/空集合，调用方把它当成「正常的空结果」继续往下走：数据查不到、状态判断错误，却没有任何日志。问题一般是用户反馈数据不对之后才被发现，而且完全没有堆栈可查。",
+    steps: [
+      "在 catch 里先打日志并带上异常对象：log.error(\"查询学员失败 id={}\", id, e);",
+      "判断返回默认值是否真的合理：查询类失败应该抛出业务异常让调用方知道，而不是返回空。",
+      "必须返回默认值（降级）时，用 log.warn 记录「降级了」，并加监控计数，方便发现降级在持续发生。",
+    ],
+    before: "} catch (Exception e) {\n    return null;\n}",
+    after: "} catch (Exception e) {\n    log.error(\"查询失败 id={}\", id, e);\n    throw new BizException(\"查询失败\", e);\n}",
+    benefit: "错误不再变成「静默的空数据」，出问题时日志里有完整堆栈和业务 id，排查从猜测变成按线索查。",
+    basis: "定性收益。",
+  },
+  {
+    id: "log-exception-tostring", dim: "code", kind: "issue", sev: "warn", cat: "可观测性",
+    title: "日志里把异常拼成字符串（e.toString() / \"\" + e），堆栈打不出来",
+    applies: f => f.isJava && !f.isTest,
+    find(f) {
+      const out = [];
+      f.lines.forEach((s, i) => {
+        if (isComment(s)) return;
+        if (!/\b(log|logger|LOG|LOGGER)\s*\.\s*(error|warn|info)\s*\(/.test(s)) return;
+        if (/\b(e|ex|exception|t|err|throwable)\.toString\s*\(\s*\)|["']\s*\+\s*(e|ex|exception|t|err|throwable)\s*\)/.test(s) && !/,\s*(e|ex|exception|t|err|throwable)\s*\)\s*;/.test(s)) out.push(i);
+      });
+      return out;
+    },
+    why: "把异常拼进字符串，日志框架拿到的只是一段普通文字，不会打印堆栈，只有「类名: 消息」一行，看不出出错的代码位置。",
+    steps: [
+      "异常对象作为最后一个参数传入：log.error(\"处理失败 id={}\", id, e);（前面的占位符数量要和参数对上，最后一个多出来的异常会被当成堆栈打印）。",
+      "不要再用字符串拼接异常，也不要为了排版调用 e.toString()。",
+    ],
+    before: "log.error(\"处理失败：\" + e.toString());",
+    after: "log.error(\"处理失败 id={}\", id, e);",
+    benefit: "线上日志里直接有完整堆栈（含 Caused by 链和行号），不再需要补日志重新发版。",
+    basis: "定性收益。",
+  },
+  {
     id: "system-out", dim: "code", kind: "optimize", sev: "info", cat: "可观测性",
     title: "使用 System.out.println / printStackTrace 输出",
     applies: f => f.isJava && !f.isTest,
@@ -786,4 +877,27 @@ function locateSql(index, statement) {
   return [{ kind: "entity", file: ent.file, line: ent.line, label: "实体 " + ent.cls + "（表 " + ent.table + "）" }, ...uses];
 }
 
-module.exports = { RULES, RULE_BY_ID, scan, scanText, locateEndpoint, locateSql, maskLine };
+/** 堆栈里的一帧（类名 + 文件名 + 行号）→ 源码里的位置。包名对得上的优先，行号超出文件就退回到方法声明处 */
+function locateFrame(index, frame) {
+  if (!index || !frame || !frame.file) return null;
+  const pkgPath = String(frame.cls || "").split(".").slice(0, -1).join("/").replace(/\$.*$/, "");
+  const cands = [];
+  for (const [rel, f] of index.files) {
+    if (!f.isJava && !/\.(kt|scala|groovy)$/.test(rel)) continue;
+    if (rel === frame.file || rel.endsWith("/" + frame.file)) cands.push([rel, f]);
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => Number(pkgPath && b[0].includes(pkgPath + "/")) - Number(pkgPath && a[0].includes(pkgPath + "/")));
+  const [rel, f] = cands[0];
+  let line = frame.line - 1;
+  let note = "";
+  if (line < 0 || line >= f.lines.length) {
+    const m = f.lines.findIndex(s => new RegExp("\\b" + String(frame.method).replace(/[^\w]/g, "") + "\\s*\\(").test(s) && !isComment(s));
+    if (m < 0) return null;
+    line = m;
+    note = "行号对不上（代码可能已经改过），定位到方法 " + frame.method + "()";
+  }
+  return { file: rel, line: line + 1, note, snippet: snippet(f, line), exact: !note, ambiguous: cands.length > 1 };
+}
+
+module.exports = { RULES, RULE_BY_ID, scan, scanText, locateEndpoint, locateSql, locateFrame, maskLine };

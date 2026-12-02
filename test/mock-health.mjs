@@ -87,14 +87,27 @@ function slowTrace() {
   spans.push(SPAN(t, { spanId: 20, parentSpanId: 0, startTime: T + 1500, endTime: T + 1800, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", layer: "Http" }));
   return spans;
 }
-function errTrace(id, endpoint, message) {
+/** SkyWalking Agent 记在 span 日志 stack 字段里的异常堆栈（外层包装 + 根因，业务帧是 PromoteService.promote:22） */
+export const STACK = [
+  "java.lang.RuntimeException: push failed Read timed out",
+  "\tat com.demo.PromoteService.promote(PromoteService.java:22)",
+  "\tat com.demo.PromoteController.run(PromoteController.java:30)",
+  "\tat sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)",
+  "\tat org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:883)",
+  "Caused by: java.net.SocketTimeoutException: Read timed out",
+  "\tat java.net.SocketInputStream.socketRead0(Native Method)",
+  "\tat org.springframework.http.client.SimpleBufferingClientHttpRequest.executeInternal(SimpleBufferingClientHttpRequest.java:76)",
+  "\tat com.demo.PromoteService.promote(PromoteService.java:22)",
+  "\t... 3 more",
+].join("\n");
+function errTrace(id, endpoint, message, stack) {
   const T = 1_700_000_100_000;
   return [
     SPAN(id, { spanId: 0, parentSpanId: -1, startTime: T, endTime: T + 900, endpointName: endpoint, type: "Entry", component: "SpringMVC", isError: true }),
-    SPAN(id, { spanId: 1, parentSpanId: 0, startTime: T + 20, endTime: T + 880, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", layer: "Http", isError: true, logs: [{ time: T + 870, data: [{ key: "message", value: message }] }] }),
+    SPAN(id, { spanId: 1, parentSpanId: 0, startTime: T + 20, endTime: T + 880, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", layer: "Http", isError: true, logs: [{ time: T + 870, data: [{ key: "event", value: "error" }, { key: "error.kind", value: "java.net.SocketTimeoutException" }, { key: "message", value: message }, ...(stack ? [{ key: "stack", value: stack }] : [])] }] }),
   ];
 }
-const TRACES = { "slow-1": slowTrace(), "err-1": errTrace("err-1", "POST:/api/promote/run", "Read timed out"), "err-2": errTrace("err-2", "POST:/api/promote/run", "Read timed out"), "err-3": errTrace("err-3", "GET:/api/student/list", "Connection refused") };
+const TRACES = { "slow-1": slowTrace(), "err-1": errTrace("err-1", "POST:/api/promote/run", "Read timed out", STACK), "err-2": errTrace("err-2", "POST:/api/promote/run", "Read timed out", STACK), "err-3": errTrace("err-3", "GET:/api/student/list", "Connection refused") };
 const BASIC = [
   { id: "slow-1", ep: "POST:/api/promote/run", d: 1850, err: false },
   { id: "err-1", ep: "POST:/api/promote/run", d: 900, err: true },
@@ -124,8 +137,11 @@ export async function startMockHealthSw(opts = {}) {
       if (/getTimeInfo/.test(query)) data.getTimeInfo = { timezone: "+0800" };
       if (/listServices/.test(query)) data.listServices = opts.noService ? [{ ...SERVICE, name: "other-svc", id: "x.1" }] : [SERVICE];
       const dm = /(?:duration|queryDuration): \{ start: "([^"]+)", end: "([^"]+)", step: (\w+) \}/.exec(query);
-      const start = dm ? startMs(dm[1]) : 0;
-      const n = dm ? Math.floor((startMs(dm[2]) - start) / 60000) + 1 : 0;
+      // 老版本 OAP：链路查询带 needTotal 或用 MINUTE 粒度会回 400（用来测「换写法重试」）
+      if (opts.legacyTraces && /queryBasicTraces/.test(query) && (/needTotal/.test(query) || /step: MINUTE/.test(query))) return json(res, 400, { errors: [{ message: "Validation error of type UnknownArgument: Unknown field argument needTotal" }], data: null });
+      const sec = dm && dm[3] === "SECOND";
+      const start = dm && !sec ? startMs(dm[1]) : 0;
+      const n = dm && !sec ? Math.floor((startMs(dm[2]) - start) / 60000) + 1 : 0;
       const isPrev = dm && Date.now() - start > 45 * 60000 && n <= 32;
       const series = (cur, prev) => Array.from({ length: n }, () => ({ value: String(isPrev ? prev : cur), isEmptyValue: false }));
       if (/readMetricsValues/.test(query)) {

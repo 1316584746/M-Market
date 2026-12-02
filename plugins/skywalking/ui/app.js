@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var call = function (m, p, ms) { return api.invoke(m, p || {}, { timeoutMs: ms || 60000 }); };
-  var S = { tab: "svc", status: null, mode: "", services: null, service: "", range: "30m", sub: "overview", q: "", seq: 0, tr: { state: "ALL", order: "BY_START_TIME", min: "" }, trace: "", alarmQ: null, alarmRange: "24h", spanData: null };
+  var S = { tab: "svc", status: null, mode: "", services: null, service: "", range: "30m", sub: "overview", q: "", seq: 0, tr: { state: "ALL", order: "BY_START_TIME", min: "" }, trace: "", alarmQ: null, alarmRange: "24h", spanData: null, stats: null, topoScope: "focus", inst: "", ep: "" };
   var COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
   var RANGES = [["15m", "最近 15 分钟"], ["30m", "最近 30 分钟"], ["1h", "最近 1 小时"], ["3h", "最近 3 小时"], ["6h", "最近 6 小时"], ["12h", "最近 12 小时"], ["24h", "最近 24 小时"], ["3d", "最近 3 天"], ["7d", "最近 7 天"], ["30d", "最近 30 天"]];
 
@@ -19,6 +19,7 @@
     if (unit === "%") return trim(v) + "%";
     if (unit === "calls/min") return (v >= 10000 ? trim(v / 1000) + "k" : trim(v)) + "/min";
     if (unit === "apdex") return v.toFixed(2);
+    if (unit === "bytes") return v >= 1073741824 ? trim(v / 1073741824) + " GB" : v >= 1048576 ? trim(v / 1048576) + " MB" : v >= 1024 ? trim(v / 1024) + " KB" : trim(v) + " B";
     return trim(v);
   }
   function ms2(v) { return v >= 1000 ? trim(v / 1000) + " s" : v + " ms"; }
@@ -177,19 +178,40 @@
       '<div class="bar"><input class="dbx-input" id="q" placeholder="搜索服务名" value="' + esc(S.q) + '" /><span class="hint">' + r.items.length + " 个服务</span></div>" +
       '<div id="slist"></div>';
     paintList();
+    loadListStats();
+  }
+  /** 服务列表里每行补上成功率 / 响应 / 吞吐（最近 30 分钟）；取不到就不显示，不影响列表 */
+  function loadListStats() {
+    if (S.stats) return;
+    var names = S.services.items.filter(function (s) { return s.normal; }).map(function (s) { return s.name; }).slice(0, 60);
+    if (!names.length) return;
+    var n = S.seq;
+    call("sw/serviceStats", { names: names, range: "30m" }, 90000).then(function (r) {
+      S.stats = r.items || {};
+      if (n === S.seq && S.tab === "svc" && !S.service && $("slist")) paintList();
+    }).catch(function () { S.stats = {}; });
+  }
+  function statChips(name) {
+    var st = S.stats && S.stats[name];
+    if (!st) return "";
+    var out = "";
+    if (st.sla && st.sla.last != null) out += '<span class="st ' + level(st.sla.last, 99, 95, true) + '" title="成功率（最近 30 分钟）">' + esc(fmtVal(st.sla.last, "%")) + "</span>";
+    if (st.resp && st.resp.last != null) out += '<span class="st" title="平均响应时间">' + esc(fmtVal(st.resp.last, "ms")) + "</span>";
+    if (st.cpm && st.cpm.last != null) out += '<span class="st" title="吞吐量">' + esc(fmtVal(st.cpm.last, "calls/min")) + "</span>";
+    return out;
   }
   function paintList() {
     var r = S.services;
     var q = S.q.trim().toLowerCase();
     var items = r.items.filter(function (s) { return !q || s.name.toLowerCase().indexOf(q) >= 0 || s.layers.join(",").toLowerCase().indexOf(q) >= 0; });
     $("slist").innerHTML = items.length ? '<div class="list">' + items.map(function (s) {
-      return '<div class="li click" data-act="pick" data-name="' + esc(s.name) + '"><div class="main"><div class="t">' + esc(s.name) + '</div><div class="s">' + esc((s.group ? s.group + " · " : "") + (s.normal ? "" : "虚拟服务")) + "</div></div>" +
+      return '<div class="li click" data-act="pick" data-name="' + esc(s.name) + '"><div class="main"><div class="t">' + esc(s.name) + '</div><div class="s">' + esc((s.group ? s.group + " · " : "") + (s.normal ? "" : "虚拟服务")) + "</div></div>" + statChips(s.name) +
         (s.name === r.defaultService ? '<span class="badge def">默认</span>' : "") + s.layers.slice(0, 3).map(function (l) { return '<span class="badge">' + esc(l) + "</span>"; }).join("") + "</div>";
     }).join("") + "</div>" : '<div class="empty">没有符合的服务。</div>';
   }
 
   // ───────── 服务：详情 ─────────
-  var SUBS = [["overview", "概览"], ["endpoints", "端点"], ["instances", "实例"], ["traces", "链路"]];
+  var SUBS = [["overview", "概览"], ["topo", "拓扑"], ["endpoints", "端点"], ["instances", "实例"], ["traces", "链路"]];
 
   function renderDetail() {
     var r = S.services;
@@ -211,6 +233,7 @@
     var body = $("body");
     if (!body) return;
     if (S.sub === "overview") return loadOverview(n, body);
+    if (S.sub === "topo") return loadTopo(n, body);
     if (S.sub === "endpoints") return loadEndpoints(n, body);
     if (S.sub === "instances") return loadInstances(n, body);
     return loadTraces(n, body);
@@ -230,7 +253,7 @@
     call("sw/overview", { service: S.service, range: S.range }).then(function (o) {
       if (!alive(n)) return;
       var m = o.metrics;
-      var unitOf = { resp: "ms", cpm: "calls/min", sla: "%", apdex: "apdex" };
+      var unitOf = { resp: "ms", cpm: "calls/min", sla: "%", apdex: "apdex", errs: "calls/min" };
       var panel = function (key, title, extra) {
         var x = m[key];
         return '<div class="panel' + (extra ? " " + extra : "") + '"><div class="pt">' + title + (x ? "<small>最新 " + esc(fmtVal(x.last, unitOf[key])) + "</small>" : "") + "</div>" +
@@ -240,8 +263,9 @@
         chartHtml(m.percentile.map(function (p, i) { return { name: p.label, color: COLORS[i % COLORS.length], points: p.points }; }), { unit: "ms" }) + "</div>" : '<div class="panel wide"><div class="nodata">没有取到响应时间百分位</div></div>';
       body.innerHTML =
         '<div class="cards">' + statCard("平均响应时间", m.resp, "ms") + statCard("吞吐量", m.cpm, "calls/min") +
-        statCard("成功率", m.sla, "%", m.sla ? level(m.sla.last, 99, 95, true) : "") + statCard("Apdex", m.apdex, "apdex", m.apdex ? level(m.apdex.last, 0.75, 0.5, true) : "") + "</div>" +
-        '<div class="charts">' + panel("resp", "平均响应时间") + panel("cpm", "吞吐量") + panel("sla", "成功率") + panel("apdex", "Apdex") + pct + "</div>" +
+        statCard("成功率", m.sla, "%", m.sla ? level(m.sla.last, 99, 95, true) : "") + statCard("Apdex", m.apdex, "apdex", m.apdex ? level(m.apdex.last, 0.75, 0.5, true) : "") +
+        (m.errs ? statCard("估算失败请求数", m.errs, "calls/min", m.errs.last > 0 ? "warn" : "") : "") + "</div>" +
+        '<div class="charts">' + panel("resp", "平均响应时间") + panel("cpm", "吞吐量") + panel("sla", "成功率") + panel("apdex", "Apdex") + (m.errs ? panel("errs", "估算失败请求数（吞吐 × 失败率）", "wide") : "") + pct + "</div>" +
         (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "");
     }).catch(function (e) { if (alive(n)) body.innerHTML = failBox(e); });
   }
@@ -254,21 +278,176 @@
         var max = Math.max.apply(null, list.map(function (x) { return x.value; }).concat([1e-9]));
         return '<div class="panel"><div class="pt">' + title + "</div>" + (list.length ? list.map(function (x) {
           var w = invert ? Math.max(2, 100 - x.value) : (x.value / max * 100);
-          return '<div class="rank"><span class="nm" title="' + esc(x.name) + '">' + esc(x.name) + '</span><span class="vv">' + esc(fmtVal(x.value, unit)) + '</span><span class="bt"><i style="width:' + w.toFixed(1) + '%"></i></span></div>';
+          return '<div class="rank click' + (S.ep === x.name ? " on" : "") + '" data-act="ep" data-name="' + esc(x.name) + '" title="点一下看这个端点的曲线"><span class="nm" title="' + esc(x.name) + '">' + esc(x.name) + '</span><span class="vv">' + esc(fmtVal(x.value, unit)) + '</span><span class="bt"><i style="width:' + w.toFixed(1) + '%"></i></span></div>';
         }).join("") : '<div class="nodata">没有数据</div>') + "</div>";
       };
       body.innerHTML = '<div class="tri">' + rank("最慢（平均响应时间）", o.slow, "ms") + rank("请求量最高", o.load, "calls/min") + rank("成功率最低", o.lowSla, "%", true) + "</div>" +
-        (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "");
+        (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "") +
+        '<p class="hint" style="margin-top:8px">点一个端点，看它的响应时间 / 吞吐 / 成功率 / 百分位曲线。</p><div id="epdet"></div>';
+      if (S.ep) loadEndpointDetail(n);
     }).catch(function (e) { if (alive(n)) body.innerHTML = failBox(e); });
+  }
+  function seriesPanel(m, key, opts) {
+    opts = opts || {};
+    var x = m[key];
+    if (!x) return "";
+    return '<div class="panel' + (opts.wide ? " wide" : "") + '"><div class="pt">' + esc(opts.title || x.title) + "<small>最新 " + esc(fmtVal(x.last, x.unit)) + " · 最大 " + esc(fmtVal(x.max, x.unit)) + "</small></div>" +
+      chartHtml([{ name: x.title, color: COLORS[0], points: x.points }], { unit: x.unit, fit: !!opts.fit, max: opts.max == null ? null : opts.max }) + "</div>";
+  }
+  function multiPanel(m, keys, title, wide) {
+    var list = keys.filter(function (k) { return m[k]; });
+    if (!list.length) return "";
+    var unit = m[list[0]].unit;
+    return '<div class="panel' + (wide ? " wide" : "") + '"><div class="pt">' + esc(title) + "<small>" + list.map(function (k) { return esc(m[k].title) + " " + esc(fmtVal(m[k].last, m[k].unit)); }).join(" · ") + "</small></div>" +
+      chartHtml(list.map(function (k, i) { return { name: m[k].title, color: COLORS[i % COLORS.length], points: m[k].points }; }), { unit: unit }) + "</div>";
+  }
+  function loadEndpointDetail(n) {
+    var box = $("epdet");
+    if (!box || !S.ep) return;
+    box.innerHTML = '<div class="dtop" style="margin-top:10px"><b class="title" style="max-width:none">' + esc(S.ep) + "</b></div>" + loading();
+    call("sw/endpointMetrics", { service: S.service, endpoint: S.ep, range: S.range }).then(function (o) {
+      if (!alive(n) || !$("epdet") || o.endpoint !== S.ep) return;
+      var m = o.metrics;
+      var pct = m.percentile ? '<div class="panel wide"><div class="pt">响应时间百分位<small>' + m.percentile.map(function (p) { return p.label + " " + esc(fmtVal(p.last, "ms")); }).join(" · ") + "</small></div>" +
+        chartHtml(m.percentile.map(function (p, i) { return { name: p.label, color: COLORS[i % COLORS.length], points: p.points }; }), { unit: "ms" }) + "</div>" : "";
+      box.innerHTML = '<div class="dtop" style="margin-top:10px"><b class="title" style="max-width:none">' + esc(S.ep) + "</b></div>" +
+        '<div class="charts">' + seriesPanel(m, "resp") + seriesPanel(m, "cpm") + seriesPanel(m, "sla", { fit: true, max: 100 }) + pct + "</div>" +
+        (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "");
+    }).catch(function (e) { if (alive(n) && $("epdet")) $("epdet").innerHTML = failBox(e); });
   }
 
   function loadInstances(n, body) {
     body.innerHTML = loading();
     call("sw/instances", { service: S.service, range: S.range }).then(function (o) {
       if (!alive(n)) return;
-      body.innerHTML = o.items.length ? '<div class="tblw"><table class="tbl"><thead><tr><th>实例</th><th>语言</th><th>属性</th></tr></thead><tbody>' + o.items.map(function (i) {
-        return "<tr><td>" + esc(i.name) + "</td><td>" + esc(i.language) + '</td><td><div class="attrs">' + i.attributes.map(function (a) { return "<span>" + esc(a.name) + "：" + esc(a.value) + "</span>"; }).join("") + "</div></td></tr>";
-      }).join("") + "</tbody></table></div>" : '<div class="empty">这段时间没有实例。</div>';
+      if (S.inst && !o.items.some(function (i) { return i.name === S.inst; })) S.inst = "";
+      if (!S.inst && o.items.length) S.inst = o.items[0].name;
+      body.innerHTML = o.items.length ? '<div class="tblw"><table class="tbl"><thead><tr><th>实例（点一行看 JVM 曲线）</th><th>语言</th><th>属性</th></tr></thead><tbody>' + o.items.map(function (i) {
+        return '<tr class="click' + (i.name === S.inst ? " on" : "") + '" data-act="inst" data-name="' + esc(i.name) + '"><td>' + esc(i.name) + "</td><td>" + esc(i.language) + '</td><td><div class="attrs">' + i.attributes.map(function (a) { return "<span>" + esc(a.name) + "：" + esc(a.value) + "</span>"; }).join("") + "</div></td></tr>";
+      }).join("") + '</tbody></table></div><div id="idet"></div>' : '<div class="empty">这段时间没有实例。</div>';
+      if (S.inst && o.items.length) loadInstanceDetail(n);
+    }).catch(function (e) { if (alive(n)) body.innerHTML = failBox(e); });
+  }
+  function loadInstanceDetail(n) {
+    var box = $("idet");
+    if (!box || !S.inst) return;
+    var name = S.inst;
+    box.innerHTML = '<div class="dtop" style="margin-top:12px"><b class="title" style="max-width:none">' + esc(name) + "</b></div>" + loading();
+    call("sw/instanceMetrics", { service: S.service, instance: name, range: S.range }).then(function (o) {
+      if (!alive(n) || !$("idet") || name !== S.inst) return;
+      var m = o.metrics;
+      var card = function (title, x, unit, lv) { return statCard(title, x, unit, lv); };
+      var heapRatio = m.heap && m.heapMax && m.heapMax.last ? m.heap.last / m.heapMax.last * 100 : null;
+      var none = !Object.keys(m).length;
+      box.innerHTML = '<div class="dtop" style="margin-top:12px"><b class="title" style="max-width:none">' + esc(name) + "</b></div>" +
+        (none ? '<div class="empty">这个实例没有取到指标（Agent 可能没开 JVM 指标上报）。</div>' :
+          '<div class="cards">' + card("JVM CPU", m.cpu, "%", m.cpu ? level(m.cpu.last, 70, 90) : "") + card("堆内存已用", m.heap, "bytes", level(heapRatio, 75, 90)) +
+          (heapRatio != null ? '<div class="card ' + level(heapRatio, 75, 90) + '"><div class="k">堆使用率</div><div class="v">' + Math.round(heapRatio) + '%</div><div class="m">上限 ' + esc(fmtVal(m.heapMax.last, "bytes")) + "</div></div>" : "") +
+          card("活跃线程", m.threads, "") + card("实例响应时间", m.resp, "ms") + card("实例成功率", m.sla, "%", m.sla ? level(m.sla.last, 99, 95, true) : "") + "</div>" +
+          '<div class="charts">' + seriesPanel(m, "cpu", { title: "JVM CPU" }) + multiPanel(m, ["heap", "heapMax"], "堆内存（已用 / 上限）") + multiPanel(m, ["nonheap"], "非堆内存") + multiPanel(m, ["youngGc", "oldGc"], "GC 耗时") +
+          multiPanel(m, ["youngGcN", "oldGcN"], "GC 次数") + multiPanel(m, ["threads", "daemon"], "线程数") + seriesPanel(m, "resp") + seriesPanel(m, "cpm") + seriesPanel(m, "sla", { fit: true, max: 100 }) + "</div>") +
+        (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "");
+    }).catch(function (e) { if (alive(n) && $("idet")) $("idet").innerHTML = failBox(e); });
+  }
+
+  // ───────── 拓扑 ─────────
+  function topoLayout(nodes, calls) {
+    var idx = {};
+    nodes.forEach(function (x, i) { idx[x.id] = i; });
+    var out = nodes.map(function () { return []; });
+    calls.forEach(function (c) { if (idx[c.source] != null && idx[c.target] != null && c.source !== c.target) out[idx[c.source]].push(idx[c.target]); });
+    // DFS 找回边（循环调用），分层时忽略，免得层数无限增长
+    var state = nodes.map(function () { return 0; });
+    var back = {};
+    var visit = function (u) {
+      state[u] = 1;
+      out[u].forEach(function (v) { if (state[v] === 1) back[u + ">" + v] = true; else if (state[v] === 0) visit(v); });
+      state[u] = 2;
+    };
+    var hasIn = nodes.map(function () { return false; });
+    out.forEach(function (list) { list.forEach(function (v) { hasIn[v] = true; }); });
+    nodes.forEach(function (x, i) { if (!hasIn[i] && state[i] === 0) visit(i); });
+    nodes.forEach(function (x, i) { if (state[i] === 0) visit(i); });
+    var depth = nodes.map(function () { return 0; });
+    for (var k = 0; k < nodes.length; k++) {
+      var changed = false;
+      out.forEach(function (list, u) { list.forEach(function (v) { if (!back[u + ">" + v] && depth[v] < depth[u] + 1) { depth[v] = depth[u] + 1; changed = true; } }); });
+      if (!changed) break;
+    }
+    var cols = [];
+    depth.forEach(function (d, i) { (cols[d] = cols[d] || []).push(i); });
+    cols = cols.filter(function (c) { return c && c.length; });
+    // 按上一列的平均位置排一遍，少交叉
+    var row = {};
+    cols.forEach(function (c, ci) {
+      if (ci > 0) {
+        c.sort(function (a, b) {
+          var avg = function (v) { var ps = []; cols[ci - 1].forEach(function (u) { if (out[u].indexOf(v) >= 0) ps.push(row[u]); }); return ps.length ? ps.reduce(function (s, x) { return s + x; }, 0) / ps.length : 1e9; };
+          return avg(a) - avg(b);
+        });
+      }
+      c.forEach(function (v, r) { row[v] = r; });
+    });
+    return { cols: cols, row: row, idx: idx };
+  }
+  function nodeLevel(x) { return x.stats && x.stats.sla != null ? level(x.stats.sla, 99, 95, true) : ""; }
+  function topoSvg(o) {
+    var lay = topoLayout(o.nodes, o.calls);
+    var NW = 168, NH = 46, GX = 90, GY = 26, PX = 16, PY = 16;
+    var maxRows = Math.max.apply(null, lay.cols.map(function (c) { return c.length; }).concat([1]));
+    var W = PX * 2 + lay.cols.length * NW + (lay.cols.length - 1) * GX;
+    var H = PY * 2 + maxRows * NH + (maxRows - 1) * GY;
+    var pos = {};
+    lay.cols.forEach(function (c, ci) {
+      var colH = c.length * NH + (c.length - 1) * GY;
+      c.forEach(function (v, r) { pos[o.nodes[v].id] = { x: PX + ci * (NW + GX), y: PY + (H - PY * 2 - colH) / 2 + r * (NH + GY) }; });
+    });
+    var maxCpm = Math.max.apply(null, o.calls.map(function (c) { return (c.stats && c.stats.cpm) || 0; }).concat([1]));
+    var g = '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" opacity=".55"/></marker></defs>';
+    var edgeColor = function (c) { var sla = c.stats && c.stats.sla; return sla == null ? "currentColor" : sla < 95 ? "#dc2626" : sla < 99 ? "#d97706" : "currentColor"; };
+    o.calls.forEach(function (c) {
+      var a = pos[c.source], b = pos[c.target];
+      if (!a || !b) return;
+      if (c.source === c.target) return;
+      var x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2;
+      var path;
+      var mx, my;
+      if (x2 > x1 + 4) { var dx = (x2 - x1) / 2; path = "M" + x1 + " " + y1 + " C" + (x1 + dx) + " " + y1 + " " + (x2 - dx) + " " + y2 + " " + x2 + " " + y2; mx = (x1 + x2) / 2; my = (y1 + y2) / 2; }
+      else { // 反向 / 同列：从下方绕过去
+        var sx = a.x + NW / 2, sy = a.y + NH, tx = b.x + NW / 2, ty = b.y + NH, dy = Math.max(sy, ty) + 30;
+        path = "M" + sx + " " + sy + " C" + sx + " " + dy + " " + tx + " " + dy + " " + tx + " " + ty; mx = (sx + tx) / 2; my = dy - 8;
+      }
+      var w = 1 + ((c.stats && c.stats.cpm) || 0) / maxCpm * 3;
+      var col = edgeColor(c);
+      var tip = (c.stats ? [c.stats.cpm != null ? fmtVal(c.stats.cpm, "calls/min") : "", c.stats.resp != null ? fmtVal(c.stats.resp, "ms") : "", c.stats.sla != null ? "成功率 " + fmtVal(c.stats.sla, "%") : ""].filter(Boolean).join(" · ") : "") || "没有指标";
+      g += '<g class="edge"><title>' + esc(o.nodes[lay.idx[c.source]].name + " → " + o.nodes[lay.idx[c.target]].name + "：" + tip) + '</title><path d="' + path + '" fill="none" stroke="' + col + '" stroke-opacity=".5" stroke-width="' + w.toFixed(1) + '" marker-end="url(#arr)"/>' +
+        (c.stats && c.stats.cpm != null ? '<text x="' + mx.toFixed(1) + '" y="' + (my - 4).toFixed(1) + '" text-anchor="middle" class="el">' + esc(fmtVal(c.stats.cpm, "calls/min")) + "</text>" : "") + "</g>";
+    });
+    o.nodes.forEach(function (x) {
+      var p = pos[x.id];
+      var lv = nodeLevel(x);
+      var focus = o.scope === "service" && x.name === o.focus;
+      var sub = x.real ? [x.stats && x.stats.sla != null ? fmtVal(x.stats.sla, "%") : "", x.stats && x.stats.resp != null ? fmtVal(x.stats.resp, "ms") : "", x.stats && x.stats.cpm != null ? fmtVal(x.stats.cpm, "calls/min") : ""].filter(Boolean).join(" · ") : (x.type || "虚拟服务");
+      var nm = x.name.length > 22 ? x.name.slice(0, 21) + "…" : x.name;
+      g += '<g class="nd ' + lv + (focus ? " focus" : "") + (x.real ? " real" : " virt") + '"' + (x.real && !focus ? ' data-act="topo-go" data-name="' + esc(x.name) + '"' : "") + '><title>' + esc(x.name + (x.real ? "" : "（虚拟：" + (x.type || "未知") + "）") + (x.real ? "\n点击切到这个服务" : "")) + '</title><rect x="' + p.x + '" y="' + p.y + '" width="' + NW + '" height="' + NH + '" rx="8"/>' +
+        '<text x="' + (p.x + NW / 2) + '" y="' + (p.y + 19) + '" text-anchor="middle" class="nn">' + esc(nm) + '</text><text x="' + (p.x + NW / 2) + '" y="' + (p.y + 35) + '" text-anchor="middle" class="ns">' + esc(sub) + "</text></g>";
+    });
+    return '<div class="topow"><svg class="topo" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '">' + g + "</svg></div>";
+  }
+  function loadTopo(n, body) {
+    body.innerHTML = loading();
+    call("sw/topology", { service: S.service, range: S.range, scope: S.topoScope === "global" ? "global" : "service" }, 120000).then(function (o) {
+      if (!alive(n)) return;
+      var name = function (id) { var x = o.nodes.filter(function (v) { return v.id === id; })[0]; return x ? x.name : id; };
+      var rows = o.calls.map(function (c) {
+        var s = c.stats || {};
+        return "<tr><td>" + esc(name(c.source)) + " → " + esc(name(c.target)) + "</td><td>" + esc(s.cpm != null ? fmtVal(s.cpm, "calls/min") : "—") + "</td><td>" + esc(s.resp != null ? fmtVal(s.resp, "ms") : "—") + '</td><td class="' + (s.sla != null ? level(s.sla, 99, 95, true) : "") + '">' + esc(s.sla != null ? fmtVal(s.sla, "%") : "—") + "</td></tr>";
+      }).join("");
+      body.innerHTML =
+        '<div class="bar"><div class="seg"><button type="button" data-act="topo-scope" data-scope="focus" class="' + (S.topoScope !== "global" ? "on" : "") + '">当前服务及上下游</button><button type="button" data-act="topo-scope" data-scope="global" class="' + (S.topoScope === "global" ? "on" : "") + '">全局</button></div>' +
+        '<span class="hint">' + o.nodes.length + " 个节点 · " + o.calls.length + " 条调用" + (o.truncated ? "（节点太多，只显示前 60 个）" : "") + " · 点服务节点切换过去；虚线框是虚拟服务（数据库、MQ、网关等）</span></div>" +
+        (o.nodes.length ? topoSvg(o) + (rows ? '<div class="tblw" style="margin-top:10px"><table class="tbl"><thead><tr><th>调用关系</th><th>吞吐</th><th>平均响应</th><th>成功率</th></tr></thead><tbody>' + rows + "</tbody></table></div>" : "") : '<div class="empty">这段时间没有拓扑数据（服务没有调用关系，或这段时间没有请求）。</div>') +
+        (o.errors.length ? '<p class="hint warn" style="margin-top:8px">' + esc(o.errors.join("；")) + "</p>" : "");
     }).catch(function (e) { if (alive(n)) body.innerHTML = failBox(e); });
   }
 
@@ -301,7 +480,8 @@
       S.spanData = t;
       if (!t.spans.length) { $("wf").innerHTML = '<div class="empty">没有找到这条链路（可能已过期）。</div>'; return; }
       var total = Math.max(1, t.durationMs);
-      $("wf").innerHTML = '<p class="hint">共 ' + t.total + " 个 span · 总耗时 " + ms2(t.durationMs) + (t.truncated ? "（只显示前 600 个）" : "") + " · 点一行看详情</p>" +
+      var exBox = (t.exceptions && t.exceptions.length) ? '<div class="exbox"><b>这条链路里的异常（' + t.exceptions.length + '）</b>' + t.exceptions.map(function (x) { return '<div class="ex"><div class="exh">' + esc((x.kind || "异常") + (x.message ? "：" + x.message : "")) + '</div><div class="hint">' + esc(x.service + " · " + x.endpoint + (x.peer ? " → " + x.peer : "")) + "</div>" + (x.stack ? '<pre class="stack">' + esc(x.stack) + "</pre>" : '<div class="hint">没有堆栈（Agent 没记录，或这是下游返回的错误）</div>') + "</div>"; }).join("") + "</div>" : "";
+      $("wf").innerHTML = exBox + '<p class="hint">共 ' + t.total + " 个 span · 总耗时 " + ms2(t.durationMs) + (t.truncated ? "（只显示前 600 个）" : "") + " · 点一行看详情</p>" +
         '<div class="wf">' + t.spans.map(function (s, i) {
           var left = s.offset / total * 100;
           var w = Math.max(0.3, s.duration / total * 100);
@@ -326,7 +506,8 @@
     det.className = "sp-det";
     det.innerHTML = "<table>" + kv("服务", s.service) + kv("实例", s.instance) + kv("端点", s.endpoint) + kv("类型", s.type + (s.layer ? " · " + s.layer : "")) + kv("组件", s.component) + kv("对端", s.peer) + kv("耗时", ms2(s.duration) + "（开始于 +" + s.offset + " ms）") + kv("状态", s.error ? "出错" : "") +
       s.tags.map(function (t) { return kv(t.key, t.value); }).join("") +
-      s.logs.map(function (l) { return kv("日志 " + full(l.time), l.data.map(function (d) { return d.key + "=" + d.value; }).join(" ")); }).join("") + "</table>";
+      s.logs.map(function (l) { return kv("日志 " + full(l.time), l.data.filter(function (d) { return !/^stack$/i.test(d.key); }).map(function (d) { return d.key + "=" + d.value; }).join(" ")); }).join("") + "</table>" +
+      (s.exception && s.exception.stack ? '<pre class="stack">' + esc(s.exception.stack) + "</pre>" : "");
     row.parentNode.insertBefore(det, row.nextSibling);
   }
 
@@ -369,12 +550,12 @@
     S.tab = t;
     render();
   });
-  $("refresh").addEventListener("click", function () { S.services = null; reload(); });
+  $("refresh").addEventListener("click", function () { S.services = null; S.stats = null; reload(); });
 
   document.addEventListener("change", function (e) {
     var id = e.target.id;
     if (id === "range") { S.range = e.target.value; S.trace = ""; loadSub(); }
-    else if (id === "svcsel") { S.service = e.target.value; S.trace = ""; S.alarmQ = null; renderDetail(); }
+    else if (id === "svcsel") { S.service = e.target.value; S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
     else if (id === "arange") { S.alarmRange = e.target.value; renderAlarm(); }
   });
   document.addEventListener("input", function (e) { if (e.target.id === "q") { S.q = e.target.value; paintList(); } });
@@ -400,12 +581,16 @@
       var inp = $(el.getAttribute("data-for"));
       if (inp) { var show = inp.type === "password"; inp.type = show ? "text" : "password"; el.innerHTML = show ? EYE_OFF : EYE; }
     }
-    else if (act === "pick") { S.service = el.getAttribute("data-name"); S.sub = "overview"; S.trace = ""; S.alarmQ = null; renderDetail(); }
+    else if (act === "pick") { S.service = el.getAttribute("data-name"); S.sub = "overview"; S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
     else if (act === "back") { S.service = ""; S.trace = ""; renderList(); }
     else if (act === "setdef") {
       call("sw/default", { service: S.service, layer: "" }).then(function () { S.services.defaultService = S.service; renderDetail(); }).catch(function (err) { $("body").innerHTML = failBox(err); });
     }
     else if (act === "sub") { S.sub = el.getAttribute("data-sub"); S.trace = ""; Array.prototype.forEach.call($("subs").querySelectorAll("button"), function (b) { b.classList.toggle("on", b === el); }); loadSub(); }
+    else if (act === "ep") { var nm = el.getAttribute("data-name"); S.ep = S.ep === nm ? "" : nm; Array.prototype.forEach.call(document.querySelectorAll(".rank.click"), function (r) { r.classList.toggle("on", !!S.ep && r.getAttribute("data-name") === S.ep); }); if (S.ep) loadEndpointDetail(S.seq); else if ($("epdet")) $("epdet").innerHTML = ""; }
+    else if (act === "inst") { S.inst = el.getAttribute("data-name"); Array.prototype.forEach.call(document.querySelectorAll("tr.click"), function (r) { r.classList.toggle("on", r === el); }); loadInstanceDetail(S.seq); }
+    else if (act === "topo-scope") { S.topoScope = el.getAttribute("data-scope"); loadSub(); }
+    else if (act === "topo-go") { S.service = el.getAttribute("data-name"); S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
     else if (act === "tsearch") { S.tr.state = $("tstate").value; S.tr.order = $("torder").value; S.tr.min = $("tmin").value; runTraces(S.seq); }
     else if (act === "trace") { S.trace = el.getAttribute("data-id"); loadSub(); }
     else if (act === "trace-back") { S.trace = ""; loadSub(); }

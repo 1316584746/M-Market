@@ -30,6 +30,31 @@ public class PromoteService {
         return Result.ok(studentRecordMapper.selectByStudent(classId));
     }
 
+    public Student find(Long id) {
+        try {
+            return studentMapper.selectById(id);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void push(Record r) {
+        try {
+            restTemplate.postForObject("http://wk-crm:8080/push", r, String.class);
+        } catch (Exception e) {
+            log.error("push failed: " + e.toString());
+            throw new RuntimeException("push failed " + e.getMessage());
+        }
+    }
+
+    public void guard() {
+        try {
+            promote(1L);
+        } catch (Throwable t) {
+            log.warn("ignore");
+        }
+    }
+
     private void handle(Record r, Student s) {
         System.out.println("handle " + r.getId());
     }

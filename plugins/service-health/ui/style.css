@@ -225,4 +225,8 @@ pre.cd { margin: 0; padding: 8px 10px; border-radius: 6px; overflow: auto; max-h
 .rframe { width: 100%; height: calc(100vh - 170px); min-height: 480px; border: 1px solid var(--color-border); border-radius: 10px; background: #fff; display: block; }
 .tg .tagx { font-size: 11px; border-radius: 4px; padding: 0 6px; background: var(--color-muted); color: var(--color-muted-foreground); }
 .tg .tagx.inh { background: rgba(13, 148, 136, .15); color: var(--good); }
-.card.form + .card.form { margin-top: 12px; }
+.card.form + .card.form { margin-top: 12px; }.card.note { background: rgba(217, 119, 6, .1); border-color: rgba(217, 119, 6, .45); margin-bottom: 12px; font-size: 12.5px; }
+.card.note b { color: var(--attn); }
+.inst { font-size: 12px; color: var(--color-muted-foreground); padding: 4px 0; overflow-wrap: anywhere; }
+.inst.ok { color: var(--ok); }
+.inst.ok b { color: var(--color-foreground); }

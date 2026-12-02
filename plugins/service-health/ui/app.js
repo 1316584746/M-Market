@@ -255,14 +255,15 @@
     const c = r.counts;
     let h = '<div class="card hero">' + ring(r.score, r.grade) + '<div class="side"><div class="title">' + esc(r.name) + (r.service && r.service !== r.name ? ' <span class="hint">· ' + esc(r.service) + "</span>" : "") + '</div><div class="pills"><span class="pill crit">严重 ' + c.critical + '</span><span class="pill warn">警告 ' + c.warn + '</span><span class="pill info">建议 ' + c.info + '</span><span class="pill opt">其中优化点 ' + c.optimize + '</span><span class="pill pass">通过 ' + c.passed + " / " + c.checks + " 项</span></div>" +
       (r.capped ? '<div class="hint">存在严重问题，总分已封顶（有严重问题时不会显示“健康”）。</div>' : "") + '<div class="kpis">' + kpis(r.facts) + "</div></div></div>";
+    if (r.partial) h += '<div class="card note"><b>' + (r.partial.staticOnly ? "只做了静态扫描" : "只检查了 " + r.partial.scored + " / " + r.partial.total + " 个维度") + "</b>　" + esc(r.partial.note) + ' <button type="button" class="lnk" data-act="totab" data-t="targets">去接入数据源</button></div>';
     h += '<div class="dims">' + r.dims.map(dimCard).join("") + "</div>";
     const top = r.findings.slice(0, 5);
     h += '<div class="two"><div class="card"><h3>最需要先处理的</h3>' + (top.length ? '<div class="top5">' + top.map(f => '<button type="button" data-act="goto" data-id="' + esc(f.id) + '"><span class="tag ' + f.sev + '">' + SEV[f.sev] + '</span><span class="t">' + esc(f.title) + '</span><span class="tag">' + esc(dimLabel(r, f.dim)) + "</span></button>").join("") + "</div>" : '<div class="hint">没有发现问题。</div>') + "</div>" +
-      '<div class="card"><h3>分数趋势</h3>' + spark(S.history) + '<h3 style="margin-top:10px">数据来源</h3><div class="src">' + ["http", "sw", "nacos", "code"].map(k => srcRow(k, r.sources[k])).join("") + "</div></div></div>";
+      '<div class="card"><h3>分数趋势</h3>' + spark(S.history) + '<h3 style="margin-top:10px">数据来源</h3><div class="src">' + ["http", "sw", "nacos", "code", "log"].map(k => srcRow(k, r.sources[k])).join("") + "</div></div></div>";
     if (r.notes && r.notes.length) h += '<div class="card"><h3>有 ' + r.notes.length + ' 项数据没取到（不影响其它检查）</h3><div class="hint">' + r.notes.slice(0, 8).map(esc).join("<br>") + "</div></div>";
     return h;
   }
-  const SRC_NAME = { http: "健康端点 / Actuator", sw: "SkyWalking", nacos: "Nacos", code: "代码目录" };
+  const SRC_NAME = { http: "健康端点 / Actuator", sw: "SkyWalking", nacos: "Nacos", code: "代码目录", log: "日志（SLS）" };
   const srcNames = s => Object.keys(SRC_NAME).filter(k => s[k]).map(k => SRC_NAME[k]).join("、") || "无";
   function srcRow(k, s) {
     s = s || { state: "skip", note: "" };
@@ -312,6 +313,7 @@
       if (f.evidence.length) h += "<h4>证据</h4><ul class=\"ev\">" + f.evidence.map(e => "<li>" + fmt(e) + "</li>").join("") + "</ul>";
       h += "<h4>为什么是问题</h4><p>" + fmt(f.why) + "</p>";
       if (f.steps.length) h += "<h4>怎么改（按顺序）</h4><ol class=\"steps\">" + f.steps.map(s => "<li>" + fmt(s) + "</li>").join("") + "</ol>";
+      if (f.stack) h += '<h4>示例堆栈</h4><pre class="cd">' + esc(f.stack) + "</pre>";
       if (f.code) h += '<h4>改前 / 改后</h4><div class="cmp"><div class="bf"><span>改前</span><pre class="cd">' + esc(f.code.before) + '</pre></div><div class="af"><span>改后</span><pre class="cd">' + esc(f.code.after) + "</pre></div></div>";
       h += '<div class="bn"><b>预期收益</b>　' + fmt(f.benefit.summary) + (f.benefit.basis ? '<div class="bs">推算依据：' + esc(f.benefit.basis) + "</div>" : "") + "</div></div>";
     }
@@ -343,12 +345,19 @@
   const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const inp = (id, v, ph, label, extra) => '<label class="fld">' + esc(label) + '<input class="dbx-input" id="' + id + '" value="' + esc(v || "") + '" placeholder="' + esc(ph || "") + '" ' + (extra || "") + " autocomplete=\"off\" /></label>";
   const pwf = (id, has, label, ph) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" type="password" placeholder="' + esc(has ? "已保存；不改就留空" : ph || "") + '" autocomplete="new-password" /><button type="button" class="eye" data-act="eye" data-for="' + id + '" title="显示 / 隐藏" aria-label="显示 / 隐藏">' + EYE + "</button></span>" + (has ? '<span><button type="button" class="lnk bad" data-act="clearpw" data-for="' + id + '">清除已保存的</button></span>' : "") + "</label>";
+  const logFields = (p, v, isDef) => '<div class="g2">' + inp(p + "-endpoint", v.endpoint, "us-west-1.log.aliyuncs.com", "Endpoint（不含 Project）") + inp(p + "-project", v.project, isDef ? "my-project，或 {service}" : "留空 = 用公共设置；可写 {service}", "Project", 'list="' + p + '-pl"') + inp(p + "-logstore", v.logstore, isDef ? "app-log，或 {service}" : "留空 = 用公共设置；可写 {service}", "Logstore", 'list="' + p + '-sl"') + '</div><datalist id="' + p + '-pl"></datalist><datalist id="' + p + '-sl"></datalist><div class="g2">' + inp(p + "-ak", v.accessKeyId, "LTAI…", "AccessKey ID") + pwf(p + "-sk", v.hasAccessKeySecret, "AccessKey Secret", "") + inp(p + "-query", v.query, "ERROR（可写 {service}，例如 level: ERROR and service: {service}）", "查询语句") + '</div><div class="g2">' + inp(p + "-win", v.windowMin, "60", "时间范围（分钟，默认 60）") + inp(p + "-max", v.maxLines, "200", "最多读取行数（默认 200）") + inp(p + "-sec", v.budgetSec, "75", "读日志总时限（秒，默认 75）") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="loglist" data-p="' + p + '">获取 Project / Logstore 列表</button><span class="tres" id="' + p + '-lres"></span><span class="hint">Project 和 Logstore 里写 {service} 会换成各服务的服务名，一份公共设置就能覆盖所有服务；查网络慢、日志大的地区可以调小行数、调大时限。</span></div>';
   const testRow = which => '<div class="row"><button type="button" class="dbx-btn" data-act="test" data-w="' + which + '">测试连接</button><span class="tres" id="tr-' + which + '"></span></div>';
   function defaultsCard() {
-    const d = S.defaults || { sw: {}, nacos: {}, reportDir: "", defaultReportDir: "" };
-    return '<div class="card form" id="dform"><h3>公共设置 <span class="hint">所有服务共用：服务自己没填 SkyWalking / Nacos 时就用这里的（服务名仍用各自的）</span></h3>' +
+    const d = S.defaults || { sw: {}, nacos: {}, log: {}, reportDir: "", defaultReportDir: "" };
+    d.log = d.log || {};
+    const ins = d.installed || {};
+    const line = (name, c, who) => '<div class="inst ' + (c ? "ok" : "") + '">' + (c ? "✓ 已读到「" + name + "」插件里保存的连接：<b>" + esc(c.url) + "</b>" + (c.user ? "（账号 " + esc(c.user) + "）" : "") + (c.namespace ? "，命名空间 " + esc(c.namespace) : "") + "。下面留空就直接用它。" : "还没有在「" + name + "」插件里连接过，需要的话在下面填。") + "</div>";
+    return '<div class="card form" id="dform"><h3>公共设置 <span class="hint">所有服务共用：服务自己没填 SkyWalking / Nacos 时先用这里的，再用已装插件里的连接（服务名仍用各自的）</span></h3>' +
+      line("SkyWalking", ins.sw) + line("Nacos", ins.nacos) +
+      '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接（只读它们的连接设置，不复制，密码不会显示）</label>" +
       '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", d.sw.url, "https://skywalking.example.com", "地址（网页根地址）") + inp("d-sw-user", d.sw.user, "网关 Basic 账号", "账号") + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", "") + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", "") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
       '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", d.nacos.url, "http://10.0.0.5:8848", "地址") + inp("d-nacos-ns", d.nacos.namespace, "留空 = public", "命名空间（ID 或名称）") + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", d.nacos.user, "", "账号") + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", "") + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
+      '<div class="sec"><h3>日志（阿里云 SLS） <span class="hint">读最近的 ERROR 日志做异常堆栈分析；只读，AccessKey 只存本机、报告里不出现；建议用只有读日志权限的子账号</span></h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
       '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div><div class="hint">每次检查都会在这里写一份 HTML 和一份 Markdown 报告，文件名是「服务名-日期时间」。</div></div>' +
       '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div>';
   }
@@ -357,18 +366,22 @@
     return {
       sw: { url: gv("d-sw-url"), user: gv("d-sw-user"), password: gv("d-sw-pw"), token: gv("d-sw-token"), clearPassword: pwOf("d-sw-pw"), clearToken: pwOf("d-sw-token") },
       nacos: { url: gv("d-nacos-url"), user: gv("d-nacos-user"), password: gv("d-nacos-pw"), namespace: gv("d-nacos-ns"), group: gv("d-nacos-group"), dataIds: gv("d-nacos-ids"), clearPassword: pwOf("d-nacos-pw") },
+      log: { endpoint: gv("d-log-endpoint"), project: gv("d-log-project"), logstore: gv("d-log-logstore"), accessKeyId: gv("d-log-ak"), accessKeySecret: gv("d-log-sk"), query: gv("d-log-query"), windowMin: gv("d-log-win"), maxLines: gv("d-log-max"), budgetSec: gv("d-log-sec"), clearAccessKeySecret: pwOf("d-log-sk") },
       reportDir: gv("d-rdir"),
+      useInstalled: !!($("d-inst") && $("d-inst").checked),
     };
   }
   function viewTargets() {
-    const tag = t => (t.repo ? '<span class="tagx" title="来自代码仓库">仓库 ' + esc(t.repo) + "</span>" : "") + (t.inherits && t.inherits.sw ? '<span class="tagx inh">SkyWalking 用公共设置</span>' : "") + (t.inherits && t.inherits.nacos ? '<span class="tagx inh">Nacos 用公共设置</span>' : "");
+    const tag = t => (t.repo ? '<span class="tagx" title="来自代码仓库">仓库 ' + esc(t.repo) + "</span>" : "") + (t.inherits && t.inherits.sw ? '<span class="tagx inh">SkyWalking 用' + (t.connFrom && t.connFrom.sw === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.nacos ? '<span class="tagx inh">Nacos 用' + (t.connFrom && t.connFrom.nacos === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.log ? '<span class="tagx inh">日志用公共设置</span>' : "");
     let h = defaultsCard() + '<h3 style="margin:14px 0 8px">检查目标（' + S.targets.length + '）</h3><div class="tg-list">' + (S.targets.length ? S.targets.map(t => '<div class="card tg"><span class="nm">' + esc(t.name) + '</span><span class="hint">' + esc(t.service) + "</span>" + tag(t) + '<span class="sp"></span><span class="hint">' + esc(srcNames(t.sources)) + '</span><button type="button" class="lnk" data-act="edit" data-id="' + esc(t.id) + '">编辑</button><button type="button" class="lnk bad" data-act="del" data-id="' + esc(t.id) + '">删除</button></div>').join("") : '<div class="empty"><b>还没有检查目标</b>在左上角的服务列表里选一个代码仓库里的服务，会自动建立；也可以在下面手动添加。</div>') + "</div>";
-    const f = S.form || { name: "", service: "", http: {}, sw: {}, nacos: {}, code: {} };
+    const f = S.form || { name: "", service: "", http: {}, sw: {}, nacos: {}, code: {}, log: {} };
+    f.log = f.log || {};
     h += '<div class="card form" id="tform"><h3>' + (f.id ? "编辑目标：" + esc(f.name) : "添加检查目标") + '</h3><div class="g2">' + inp("f-name", f.name, "例如 ca-studio 生产", "显示名称") + inp("f-service", f.service, "和 SkyWalking / Nacos 里的服务名一致", "服务名") + "</div>" +
       '<div class="sec"><h3>① 服务健康端点 / Actuator <span class="hint">可用性、JVM、连接池、线程、磁盘</span></h3><div class="g2">' + inp("f-http-url", f.http.url, "http://10.0.0.1:8080", "服务地址") + inp("f-http-hp", f.http.healthPath, "/actuator/health", "健康路径") + inp("f-http-mp", f.http.metricsPath, "/actuator/metrics", "指标路径") + '</div><div class="g2">' + inp("f-http-user", f.http.user, "没有鉴权就留空", "账号") + pwf("f-http-pw", f.http.hasPassword, "密码", "") + "</div>" + testRow("http") + "</div>" +
       '<div class="sec"><h3>② SkyWalking <span class="hint">成功率、响应时间、慢端点、慢 SQL、N+1、下游</span></h3><div class="g2">' + inp("f-sw-url", f.sw.url, "https://skywalking.example.com", "地址（网页根地址，粘贴仪表盘地址也行）") + inp("f-sw-service", f.sw.service, "不填用上面的服务名", "SkyWalking 里的服务名") + '</div><div class="g2">' + inp("f-sw-user", f.sw.user, "网关 Basic 账号", "账号") + pwf("f-sw-pw", f.sw.hasPassword, "密码", "") + pwf("f-sw-token", f.sw.hasToken, "令牌（有就填，优先于账号）", "") + "</div>" + testRow("sw") + "</div>" +
       '<div class="sec"><h3>③ Nacos <span class="hint">实例健康、上下线、配置风险（1.x / 2.x）</span></h3><div class="g2">' + inp("f-nacos-url", f.nacos.url, "http://10.0.0.5:8848", "地址") + inp("f-nacos-service", f.nacos.service, "不填用上面的服务名", "Nacos 里的服务名") + '</div><div class="g2">' + inp("f-nacos-ns", f.nacos.namespace, "留空 = public", "命名空间（ID 或名称）") + inp("f-nacos-group", f.nacos.group, "DEFAULT_GROUP", "分组") + inp("f-nacos-ids", f.nacos.dataIds, "app.yml, db.properties（逗号分隔）", "要检查的配置 Data ID") + '</div><div class="g2">' + inp("f-nacos-user", f.nacos.user, "", "账号") + pwf("f-nacos-pw", f.nacos.hasPassword, "密码", "") + "</div>" + testRow("nacos") + "</div>" +
       '<div class="sec"><h3>④ 代码目录 <span class="hint">只读扫描，给出文件和行号；不改不传</span></h3><div class="g2">' + inp("f-code-dir", f.code.dir, "E:\\IDEA\\ca-studio", "项目目录") + '<label class="fld chk"><input type="checkbox" id="f-code-tests"' + (f.code.includeTests ? " checked" : "") + " />也扫描测试代码</label></div>" + testRow("code") + "</div>" +
+      '<div class="sec"><h3>⑤ 日志（SLS） <span class="hint">最近 ERROR 日志的异常堆栈：按异常类型聚合、定位到代码行；Endpoint 和 AccessKey 留空用公共设置，Project / Logstore / 查询填了就只对这个服务生效</span></h3>' + logFields("f-log", f.log, false) + testRow("log") + "</div>" +
       '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '<span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div>';
     return h;
   }
@@ -383,6 +396,7 @@
       sw: { ...sec("sw", [["url", "f-sw-url"], ["service", "f-sw-service"], ["user", "f-sw-user"], ["password", "f-sw-pw"], ["token", "f-sw-token"]]), clearPassword: pwOf("f-sw-pw"), clearToken: pwOf("f-sw-token") },
       nacos: { ...sec("nacos", [["url", "f-nacos-url"], ["service", "f-nacos-service"], ["namespace", "f-nacos-ns"], ["group", "f-nacos-group"], ["dataIds", "f-nacos-ids"], ["user", "f-nacos-user"], ["password", "f-nacos-pw"]]), clearPassword: pwOf("f-nacos-pw") },
       code: { dir: gv("f-code-dir"), includeTests: !!($("f-code-tests") && $("f-code-tests").checked) },
+      log: { endpoint: gv("f-log-endpoint"), project: gv("f-log-project"), logstore: gv("f-log-logstore"), accessKeyId: gv("f-log-ak"), accessKeySecret: gv("f-log-sk"), query: gv("f-log-query"), windowMin: gv("f-log-win"), maxLines: gv("f-log-max"), budgetSec: gv("f-log-sec"), clearAccessKeySecret: pwOf("f-log-sk") },
     };
   }
 
@@ -444,6 +458,21 @@
       } catch (e) { out.className = "tres bad"; out.textContent = "✗ " + (e.message || e); }
       b.disabled = false;
     }
+    else if (act === "loglist") {
+      const p = b.dataset.p; const isDef = p === "d-log"; const out = $(p + "-lres");
+      out.className = "tres"; out.textContent = "获取中…"; b.disabled = true;
+      try {
+        const project = gv(p + "-project");
+        const r = await call("sh/logList", { target: isDef ? readDefaults() : readForm(), useDefaults: isDef, project: /\{service\}/.test(project) ? "" : project }, 90000);
+        const opt = v => '<option value="' + esc(v) + '"></option>';
+        const sl = $(p + "-sl"); const pl = $(p + "-pl");
+        if (r.projects.length && pl) pl.innerHTML = r.projects.map(x => opt(x.name)).join("");
+        if (r.logstores.length && sl) sl.innerHTML = r.logstores.map(opt).join("");
+        out.className = "tres ok";
+        out.textContent = r.project ? "✓ " + r.project + " 下有 " + r.logstores.length + " 个 Logstore，点 Logstore 输入框选择" : "✓ 能看到 " + r.projects.length + " 个 Project，点 Project 输入框选择；选好后再点一次可列出它的 Logstore";
+      } catch (e) { out.className = "tres bad"; out.textContent = "✗ " + (e.message || e); }
+      b.disabled = false;
+    }
     else if (act === "dsave") {
       b.disabled = true;
       try {
@@ -453,6 +482,7 @@
       } catch (e) { toast(e.message || String(e)); }
       b.disabled = false;
     }
+    else if (act === "totab") { S.tab = b.dataset.t; render(); }
     else if (act === "rcopy-md") copyReport();
     else if (act === "rdl") downloadHtml();
     else if (act === "rprint") printReport();

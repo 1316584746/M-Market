@@ -15,6 +15,7 @@ const crypto = require("node:crypto");
 const { serve, settings, dataDir } = require("./rpc.cjs");
 const { httpCheck, swCheck, nacosCheck, checkUrl, request, SrcError } = require("./sources.cjs");
 const { scan } = require("./code.cjs");
+const { slsCheck, slsList, slsUrl } = require("./logs.cjs");
 const { analyze, toMarkdown, DIMS } = require("./analyze.cjs");
 const { toHtml } = require("./report.cjs");
 const { listRepoServices } = require("./repos.cjs");
@@ -27,7 +28,10 @@ const MAX_HISTORY = 40;
 const MAX_RUNS = 20;
 
 const str = (v, n = 500) => String(v == null ? "" : v).trim().slice(0, n);
-const SECTION_SECRETS = { http: ["password"], sw: ["password", "token"], nacos: ["password"], code: [] };
+const SECTION_SECRETS = { http: ["password"], sw: ["password", "token"], nacos: ["password"], code: [], log: ["accessKeySecret"] };
+const LOG_FIELDS = ["endpoint", "project", "logstore", "accessKeyId", "accessKeySecret", "query", "windowMin", "maxLines", "budgetSec"];
+// 服务自己可以单独改的日志字段（连接信息 endpoint / AccessKey 跟公共设置走）
+const LOG_OWN = ["project", "logstore", "query", "windowMin", "maxLines", "budgetSec"];
 
 // ───────── 目标（检查对象）─────────
 
@@ -56,11 +60,13 @@ function normTarget(t, old) {
     sw: pick("sw", ["url", "service", "user", "password", "token"]),
     nacos: pick("nacos", ["url", "service", "namespace", "group", "dataIds", "user", "password"]),
     code: { ...pick("code", ["dir"]), includeTests: !!(t && t.code && t.code.includeTests) },
+    log: pick("log", LOG_FIELDS),
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.auto ? { auto: true } : {}),
   };
 }
-const allTargets = () => (Array.isArray(cfg.get().targets) ? cfg.get().targets : []);
+// 老版本保存的目标没有 log 这一段：读出来时补上，后面的代码就不用到处判断
+const allTargets = () => (Array.isArray(cfg.get().targets) ? cfg.get().targets : []).map(t => (t.log ? t : { ...t, log: {} }));
 const getTarget = id => {
   const t = allTargets().find(x => x.id === id);
   if (!t) throw new Error("没有这个检查目标，请先在「目标管理」里添加");
@@ -75,7 +81,8 @@ function publicTarget(t) {
   }
   const eff = effective(t);
   out.sources = configured(eff);
-  out.inherits = { sw: !t.sw.url && !!eff.sw.url, nacos: !t.nacos.url && !!eff.nacos.url };
+  out.inherits = { sw: !t.sw.url && !!eff.sw.url, nacos: !t.nacos.url && !!eff.nacos.url, log: !t.log.endpoint && !!eff.log.endpoint };
+  out.connFrom = connSource(t);
   const h = (loadStore(t.id).history || []).slice(-1)[0];
   out.last = h ? { at: h.at, score: h.score, grade: h.grade } : null;
   return out;
@@ -83,22 +90,49 @@ function publicTarget(t) {
 
 // ───────── 公共数据源（所有服务共用，服务自己没填时用它）─────────
 
-const DEF_FIELDS = { sw: ["url", "user", "password", "token"], nacos: ["url", "user", "password", "namespace", "group", "dataIds"] };
-const DEF_SECRETS = { sw: ["password", "token"], nacos: ["password"] };
+const DEF_FIELDS = { sw: ["url", "user", "password", "token"], nacos: ["url", "user", "password", "namespace", "group", "dataIds"], log: LOG_FIELDS };
+const DEF_SECRETS = { sw: ["password", "token"], nacos: ["password"], log: ["accessKeySecret"] };
+const DEF_SECS = ["sw", "nacos", "log"];
+const DEF_LABEL = { sw: "SkyWalking 地址", nacos: "Nacos 地址", log: "SLS 接入地址" };
 function allDefaults() {
   const d = cfg.get().defaults || {};
-  return { sw: d.sw || {}, nacos: d.nacos || {}, reportDir: d.reportDir || "" };
+  return { sw: d.sw || {}, nacos: d.nacos || {}, log: d.log || {}, reportDir: d.reportDir || "", useInstalled: d.useInstalled !== false };
+}
+/**
+ * 已经装好的「SkyWalking」「Nacos」插件里保存的连接：直接拿来用，不用再填一遍。
+ * 只读它们的 settings.json（同一个 plugin-data 目录下），只在内存里用，不复制、不回传给界面。
+ */
+function installedConn() {
+  const out = { sw: null, nacos: null };
+  try {
+    const root = path.dirname(dataDir());
+    if (path.basename(root) !== "plugin-data") return out;
+    const rd = id => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(root, id, "settings.json"), "utf8").replace(/^\uFEFF/, "")) || {};
+      } catch {
+        return {};
+      }
+    };
+    const s = rd("skywalking");
+    if (s.url) out.sw = { url: str(s.url), user: str(s.user), password: str(s.password, 400), token: str(s.token, 400) };
+    const n = rd("nacos");
+    if (n.url) out.nacos = { url: str(n.url), user: str(n.user), password: str(n.password, 400), namespace: str(n.namespace) };
+  } catch {}
+  return out;
 }
 function saveDefaults(p) {
   const old = allDefaults();
-  const next = { sw: {}, nacos: {}, reportDir: str(p.reportDir, 1000) };
-  for (const sec of ["sw", "nacos"]) {
+  const next = { sw: {}, nacos: {}, log: {}, reportDir: str(p.reportDir, 1000), useInstalled: p.useInstalled !== false };
+  for (const sec of DEF_SECS) {
     const src = (p[sec] || {});
     for (const f of DEF_FIELDS[sec]) {
       if (DEF_SECRETS[sec].includes(f)) next[sec][f] = src["clear" + f[0].toUpperCase() + f.slice(1)] ? "" : src[f] ? str(src[f], 400) : old[sec][f] || "";
       else next[sec][f] = str(src[f], 500);
     }
-    if (next[sec].url) checkUrl(next[sec].url, sec === "sw" ? "SkyWalking 地址" : "Nacos 地址");
+    if (sec === "log") {
+      if (next.log.endpoint) checkLogConn(next.log);
+    } else if (next[sec].url) checkUrl(next[sec].url, DEF_LABEL[sec]);
   }
   if (next.reportDir) {
     const d = path.resolve(next.reportDir);
@@ -115,20 +149,60 @@ function saveDefaults(p) {
 }
 function publicDefaults() {
   const d = allDefaults();
-  const out = { sw: { ...d.sw }, nacos: { ...d.nacos }, reportDir: d.reportDir, defaultReportDir: path.join(dataDir(), "exports") };
-  for (const sec of ["sw", "nacos"]) for (const f of DEF_SECRETS[sec]) {
+  const out = { sw: { ...d.sw }, nacos: { ...d.nacos }, log: { ...d.log }, reportDir: d.reportDir, useInstalled: d.useInstalled, defaultReportDir: path.join(dataDir(), "exports") };
+  for (const sec of DEF_SECS) for (const f of DEF_SECRETS[sec]) {
     out[sec]["has" + f[0].toUpperCase() + f.slice(1)] = !!out[sec][f];
     delete out[sec][f];
   }
+  const ins = installedConn();
+  out.installed = {
+    sw: ins.sw ? { url: ins.sw.url, user: ins.sw.user, hasPassword: !!ins.sw.password, hasToken: !!ins.sw.token } : null,
+    nacos: ins.nacos ? { url: ins.nacos.url, user: ins.nacos.user, namespace: ins.nacos.namespace, hasPassword: !!ins.nacos.password } : null,
+  };
   return out;
 }
-/** 检查时真正用的配置：服务自己没填 SkyWalking / Nacos 地址，就用公共的（服务名仍然用自己的） */
+/** 检查时真正用的配置：服务自己没填 SkyWalking / Nacos 地址，先用公共设置，再用已装插件里保存的连接（服务名仍然用自己的） */
 function effective(t) {
   const d = allDefaults();
+  const ins = d.useInstalled ? installedConn() : { sw: null, nacos: null };
   const e = JSON.parse(JSON.stringify(t));
-  if (!e.sw.url && d.sw.url) e.sw = { ...d.sw, service: e.sw.service };
-  if (!e.nacos.url && d.nacos.url) e.nacos = { ...d.nacos, service: e.nacos.service, dataIds: e.nacos.dataIds || d.nacos.dataIds || "" };
+  if (!e.log) e.log = {};
+  if (!e.log.endpoint && d.log.endpoint) {
+    // 公共设置做底，服务自己填了的字段（Project / Logstore / 查询 / 时间范围…）覆盖它
+    const own = {};
+    for (const k of LOG_OWN) if (e.log[k]) own[k] = e.log[k];
+    e.log = { ...d.log, ...own };
+  }
+  if (!e.sw.url) {
+    if (d.sw.url) e.sw = { ...d.sw, service: e.sw.service };
+    else if (ins.sw) e.sw = { ...ins.sw, service: e.sw.service };
+  }
+  if (!e.nacos.url) {
+    if (d.nacos.url) e.nacos = { ...d.nacos, service: e.nacos.service, dataIds: e.nacos.dataIds || d.nacos.dataIds || "" };
+    else if (ins.nacos) e.nacos = { ...ins.nacos, group: "", dataIds: e.nacos.dataIds || "", service: e.nacos.service };
+  }
   return e;
+}
+/** 这个目标的 SkyWalking / Nacos 连接来自哪里：自己填的 / 公共设置 / 已装插件 */
+function connSource(t) {
+  const d = allDefaults();
+  const ins = d.useInstalled ? installedConn() : {};
+  const of = k => (t[k].url ? "own" : d[k].url ? "defaults" : ins[k] ? "plugin" : "");
+  return { sw: of("sw"), nacos: of("nacos"), log: t.log.endpoint ? "own" : d.log.endpoint ? "defaults" : "" };
+}
+/** SLS 连接信息的基本校验（不联网） */
+function checkLogConn(l) {
+  const fill = s => String(s || "").replace(/\{service\}/g, "x"); // Project / Logstore 里可以写 {service}
+  try {
+    slsUrl(l.endpoint, fill(l.project) || "x");
+  } catch (e) {
+    throw new Error(e.message);
+  }
+  if (l.project && !/^[a-z0-9][a-z0-9-]{1,62}$/.test(fill(l.project))) throw new Error("SLS 的 Project 名不合法（小写字母、数字、中划线；可以写 {service}）");
+  if (l.logstore && !/^[\w.-]{1,128}$/.test(fill(l.logstore))) throw new Error("SLS 的 Logstore 名不合法");
+  for (const [k, label, hi] of [["windowMin", "时间范围（分钟）", 1440], ["maxLines", "最多读取行数", 2000], ["budgetSec", "读日志总时限（秒）", 600]]) {
+    if (l[k] && (!/^\d{1,5}$/.test(String(l[k])) || Number(l[k]) < 1 || Number(l[k]) > hi)) throw new Error("SLS 的「" + label + "」要填 1 到 " + hi + " 之间的整数，留空用默认值");
+  }
 }
 const secretsOfAll = t => [...secretsOf(t), ...secretsOf(effective(t))];
 
@@ -160,9 +234,10 @@ function adoptService(p) {
   return { target: publicTarget(t), created: true };
 }
 function configured(t) {
-  return { http: !!t.http.url, sw: !!t.sw.url, nacos: !!t.nacos.url, code: !!t.code.dir };
+  const l = t.log || {};
+  return { http: !!t.http.url, sw: !!t.sw.url, nacos: !!t.nacos.url, code: !!t.code.dir, log: !!(l.endpoint && l.project && l.logstore && l.accessKeyId && l.accessKeySecret) };
 }
-const secretsOf = t => [t.http.password, t.sw.password, t.sw.token, t.nacos.password].filter(Boolean);
+const secretsOf = t => [t.http.password, t.sw.password, t.sw.token, t.nacos.password, t.log && t.log.accessKeySecret, t.log && t.log.accessKeyId].filter(Boolean);
 function scrubText(s, t) {
   let out = String(s ?? "");
   for (const x of secretsOfAll(t)) if (String(x).length >= 3) out = out.split(String(x)).join("***");
@@ -181,8 +256,12 @@ function saveTarget(p) {
   if (!t.service && !eff.sw.service && !eff.nacos.service && (eff.sw.url || eff.nacos.url)) throw new Error("请填「服务名」：SkyWalking / Nacos 里这个服务叫什么");
   for (const [k, label] of [["http", "健康检查地址"], ["sw", "SkyWalking 地址"], ["nacos", "Nacos 地址"]]) if (t[k].url) checkUrl(t[k].url, label);
   if (t.code.dir) codeDirOk(t.code.dir);
+  if (t.log.endpoint) {
+    checkLogConn(t.log);
+    if (!t.log.project || !t.log.logstore || !t.log.accessKeyId || !t.log.accessKeySecret) throw new Error("SLS 要填全：Endpoint、Project、Logstore、AccessKey ID 和 Secret");
+  }
   const cf = configured(eff);
-  if (!cf.http && !cf.sw && !cf.nacos && !cf.code) throw new Error("至少接入一个数据源（健康检查地址 / SkyWalking / Nacos / 代码目录）");
+  if (!cf.http && !cf.sw && !cf.nacos && !cf.code && !cf.log) throw new Error("至少接入一个数据源（健康检查地址 / SkyWalking / Nacos / 代码目录 / 日志）");
   if (i >= 0) list[i] = t;
   else list.push(t);
   cfg.set({ targets: list });
@@ -279,6 +358,7 @@ const STEPS = [
   { key: "sw", label: "SkyWalking" },
   { key: "nacos", label: "Nacos" },
   { key: "code", label: "代码和配置扫描" },
+  { key: "log", label: "日志（SLS）异常堆栈" },
   { key: "analyze", label: "分析并生成报告" },
 ];
 
@@ -287,7 +367,7 @@ function startRun(p) {
   const live = running.get(t.id);
   if (live && jobs.get(live) && jobs.get(live).state === "running") return { jobId: live, reused: true };
   const on = configured(t);
-  if (!on.http && !on.sw && !on.nacos && !on.code) throw new Error("这个目标没有接入任何数据源，先到「目标管理」里补充");
+  if (!on.http && !on.sw && !on.nacos && !on.code && !on.log) throw new Error("这个目标没有接入任何数据源，先到「目标管理」里补充");
   const job = { id: crypto.randomUUID().slice(0, 10), targetId: t.id, state: "running", startedAt: Date.now(), steps: STEPS.map(s => ({ ...s, state: on[s.key] === false ? "skip" : "pending", note: on[s.key] === false ? "没有配置" : "", ms: 0 })), report: null, error: "" };
   job.steps.find(s => s.key === "analyze").state = "pending";
   jobs.set(job.id, job);
@@ -304,7 +384,7 @@ function startRun(p) {
 
 async function execute(job, t) {
   const stepOf = k => job.steps.find(s => s.key === k);
-  const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" } };
+  const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "skip", note: "" } };
   const res = {};
   const run = async (key, enabled, noteIfOff, fn) => {
     const s = stepOf(key);
@@ -344,11 +424,12 @@ async function execute(job, t) {
       return nacosCheck({ ...t.nacos }, name);
     }),
     run("code", on.code, "没有配置代码目录", () => scan(codeDirOk(t.code.dir), { includeTests: !!t.code.includeTests })),
+    run("log", on.log, "没有配置日志（SLS）", () => slsCheck(t.log, t.sw.service || svc)),
   ]);
   const an = stepOf("analyze");
   an.state = "running";
   const t0 = Date.now();
-  const nothing = !res.http && !res.sw && !res.nacos && !res.code;
+  const nothing = !res.http && !res.sw && !res.nacos && !res.code && !res.log;
   if (nothing) {
     an.state = "fail";
     an.note = "所有数据源都没取到数据";
@@ -356,12 +437,12 @@ async function execute(job, t) {
     job.error = "所有数据源都失败了：" + Object.entries(src).filter(([, v]) => v.state === "fail").map(([k, v]) => k + "：" + v.note).join("；");
     return;
   }
-  const a = analyze({ target: t, http: res.http || null, sw: res.sw || null, nacos: res.nacos || null, code: res.code || null, src });
+  const a = analyze({ target: t, http: res.http || null, sw: res.sw || null, nacos: res.nacos || null, code: res.code || null, logs: res.log || null, src });
   const rep = {
     id: t.id, name: t.name, service: svc || t.sw.service || t.nacos.service || "", at: Date.now(), ms: Date.now() - job.startedAt, version: VERSION,
     ...a,
     sources: Object.fromEntries(Object.entries(src).map(([k, v]) => [k, { ...v, info: sourceInfo(k, res[k]) }])),
-    notes: ["sw", "nacos"].flatMap(k => ((res[k] && res[k].notes) || []).map(n => (k === "sw" ? "SkyWalking · " : "Nacos · ") + n)),
+    notes: ["sw", "nacos", "log"].flatMap(k => ((res[k] && res[k].notes) || []).map(n => (k === "sw" ? "SkyWalking · " : k === "log" ? "日志 · " : "Nacos · ") + n)),
   };
   // 最后一道保险：报告里不可能出现保存的密码和令牌
   const clean = JSON.parse(scrubText(JSON.stringify(rep), t));
@@ -382,6 +463,7 @@ function sourceInfo(k, r) {
   if (k === "http") return r.base + "，健康检查 " + (r.health.reachable ? "可访问" : "不可访问") + "，指标 " + Object.keys(r.metrics).length + " 项";
   if (k === "sw") return r.serviceFound === false ? "没有找到服务 " + r.service : "SkyWalking " + (r.version || "") + "，服务 " + r.service + "，" + r.instanceCount + " 个实例，" + r.traces.length + " 条链路已分析";
   if (k === "nacos") return "Nacos " + (r.version || "") + "，" + (r.serviceFound ? r.instances.length + " 个实例" : "未找到服务") + "，" + r.configs.length + " 个配置已检查";
+  if (k === "log") return "SLS " + r.project + "/" + r.logstore + "，最近 " + r.windowMin + " 分钟读到 " + r.lines + " 行（查询：" + r.query + "）";
   if (k === "code") return r.stats.files + " 个文件，" + r.stats.lines + " 行";
   return "";
 }
@@ -434,8 +516,24 @@ function runsOf(p) {
 
 // ───────── 测试连接 ─────────
 
+/** 界面表单里填的（密钥没填就用已保存的）+ 公共设置，合成这次真正用的目标 */
+function formTarget(p) {
+  const old = p.useDefaults ? { id: "", sw: allDefaults().sw, nacos: allDefaults().nacos, log: allDefaults().log, http: {}, code: {} } : p.target && p.target.id ? allTargets().find(x => x.id === p.target.id) : null;
+  return effective(normTarget(p.target || {}, old));
+}
+/** 列出账号下能看到的 SLS Project / Logstore，给界面下拉选择用（只读） */
+async function logList(p) {
+  const t = formTarget(p);
+  const project = str(p.project, 80).replace(/\{service\}/g, "");
+  try {
+    return await slsList(t.log, project);
+  } catch (e) {
+    throw new Error(scrubText(e.message, t));
+  }
+}
+
 async function testSource(p) {
-  const old = p.useDefaults ? { id: "", sw: allDefaults().sw, nacos: allDefaults().nacos, http: {}, code: {} } : p.target && p.target.id ? allTargets().find(x => x.id === p.target.id) : null;
+  const old = p.useDefaults ? { id: "", sw: allDefaults().sw, nacos: allDefaults().nacos, log: allDefaults().log, http: {}, code: {} } : p.target && p.target.id ? allTargets().find(x => x.id === p.target.id) : null;
   const t = effective(normTarget(p.target || {}, old));
   const which = String(p.which);
   const t0 = Date.now();
@@ -466,6 +564,10 @@ async function testSource(p) {
       const r = await nacosCheck({ ...t.nacos, dataIds: "" }, t.nacos.service || t.service || "x").catch(e => ({ __err: e }));
       if (r.__err) return done(false, r.__err.message);
       return done(true, "Nacos " + (r.version || "") + (r.serviceFound ? "，服务有 " + r.instances.length + " 个实例" : "，连上了但没找到这个服务"));
+    }
+    if (which === "log") {
+      const r = await slsCheck(t.log, t.sw.service || t.service || "x", { windowMin: 5, maxLines: 50 });
+      return done(true, "连上了 SLS " + r.project + "/" + r.logstore + "，最近 5 分钟 " + r.lines + " 行匹配「" + r.query + "」");
     }
     if (which === "code") {
       const d = codeDirOk(t.code.dir);
@@ -509,6 +611,7 @@ serve({
     "sh/save": async p => saveTarget(p || {}),
     "sh/delete": async p => deleteTarget(p || {}),
     "sh/test": async p => testSource(p || {}),
+    "sh/logList": async p => logList(p || {}),
     "sh/run": async p => startRun(p || {}),
     "sh/job": async p => jobStatus(p || {}),
     "sh/last": async p => lastReport(p || {}),
@@ -533,7 +636,7 @@ serve({
         return l.map(t => {
           const on = configured(effective(t));
           const s = loadStore(t.id).last;
-          return `${t.name}  数据源：${[on.http && "健康端点", on.sw && "SkyWalking", on.nacos && "Nacos", on.code && "代码目录"].filter(Boolean).join("、") || "无"}${s ? `  最近一次 ${new Date(s.at).toISOString().slice(0, 16).replace("T", " ")}Z 评分 ${s.score}（${s.grade}）` : "  还没检查过"}`;
+          return `${t.name}  数据源：${[on.http && "健康端点", on.sw && "SkyWalking", on.nacos && "Nacos", on.code && "代码目录", on.log && "日志(SLS)"].filter(Boolean).join("、") || "无"}${s ? `  最近一次 ${new Date(s.at).toISOString().slice(0, 16).replace("T", " ")}Z 评分 ${s.score}（${s.grade}）` : "  还没检查过"}`;
         }).join("\n");
       },
     },

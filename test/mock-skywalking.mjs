@@ -24,7 +24,7 @@ function pointsFor(start, end, step) {
 const SPANS = [
   { traceId: "t1", segmentId: "seg-a", spanId: 0, parentSpanId: -1, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000000, endTime: 1000480, endpointName: "POST:/api/promote/run", type: "Entry", peer: "", component: "SpringMVC", isError: false, layer: "GENERAL", tags: [{ key: "http.method", value: "POST" }, { key: "url", value: "http://x/api/promote/run" }], logs: [] },
   { traceId: "t1", segmentId: "seg-a", spanId: 1, parentSpanId: 0, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000020, endTime: 1000300, endpointName: "Mysql/JDBC/PreparedStatement/execute", type: "Exit", peer: "mysql:3306", component: "mysql-connector-java", isError: false, layer: "Database", tags: [{ key: "db.type", value: "Mysql" }, { key: "db.statement", value: "select * from t where id=?" }], logs: [] },
-  { traceId: "t1", segmentId: "seg-a", spanId: 2, parentSpanId: 0, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000310, endTime: 1000470, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", isError: true, layer: "Http", tags: [{ key: "http.status_code", value: "500" }], logs: [{ time: 1000460, data: [{ key: "message", value: "Read timed out" }] }] },
+  { traceId: "t1", segmentId: "seg-a", spanId: 2, parentSpanId: 0, refs: [], serviceCode: "ca-studio", serviceInstanceName: "ca-studio-1@10.0.0.1", startTime: 1000310, endTime: 1000470, endpointName: "GET:/crm/student", type: "Exit", peer: "wk-crm:8080", component: "HttpClient", isError: true, layer: "Http", tags: [{ key: "http.status_code", value: "500" }], logs: [{ time: 1000460, data: [{ key: "event", value: "error" }, { key: "error.kind", value: "java.net.SocketTimeoutException" }, { key: "message", value: "Read timed out" }, { key: "stack", value: "java.net.SocketTimeoutException: Read timed out\n\tat java.net.SocketInputStream.socketRead0(Native Method)\n\tat com.demo.CrmClient.fetch(CrmClient.java:42)" }] }] },
   { traceId: "t1", segmentId: "seg-b", spanId: 0, parentSpanId: -1, refs: [{ type: "CROSS_PROCESS", parentSegmentId: "seg-a", parentSpanId: 2 }], serviceCode: "wk-crm", serviceInstanceName: "wk-crm-1@10.0.0.2", startTime: 1000320, endTime: 1000440, endpointName: "GET:/crm/student", type: "Entry", peer: "", component: "SpringMVC", isError: true, layer: "GENERAL", tags: [], logs: [] },
 ];
 
@@ -58,7 +58,11 @@ export async function startMockSkywalking() {
       if (/getTimeInfo/.test(query)) data.getTimeInfo = { timezone: "+0800" };
       if (/listServices/.test(query)) data.listServices = SERVICES;
       const dm = /duration: \{ start: "([^"]+)", end: "([^"]+)", step: (\w+) \}/.exec(query) || /queryDuration: \{ start: "([^"]+)", end: "([^"]+)", step: (\w+) \}/.exec(query);
-      const n = dm ? pointsFor(dm[1], dm[2], dm[3]) : 0;
+      const n = dm && dm[3] !== "SECOND" ? pointsFor(dm[1], dm[2], dm[3]) : 0;
+      // 老版本 OAP：链路查询带 needTotal 或用分钟粒度会回 400，只认「秒粒度 + 不带 needTotal」
+      if (mode === "legacy-traces" && /queryBasicTraces/.test(query) && (/needTotal/.test(query) || /step: MINUTE/.test(query))) return send(400, { errors: [{ message: "Validation error of type UnknownArgument: Unknown field argument needTotal" }], data: null });
+      // 老版本的 Span 没有 layer 字段
+      if (mode === "legacy-traces" && /queryTrace\(/.test(query) && /\blayer\b/.test(query)) return send(400, { errors: [{ message: "Validation error of type FieldUndefined: Field 'layer' in type 'Span' is undefined" }], data: null });
       if (/readMetricsValues/.test(query)) {
         const name = /name: "([^"]+)"/.exec(query)[1];
         if (name === "service_apdex" && mode === "apdex-fail") errors.push({ message: "Metric service_apdex not found" });
@@ -66,6 +70,32 @@ export async function startMockSkywalking() {
         const base = { service_resp_time: 120, service_cpm: 300, service_sla: 9900, service_apdex: 9500 }[name] ?? 1;
         const values = Array.from({ length: n }, (_, i) => (i === 2 ? { value: 0, isEmptyValue: true } : { value: Math.round(name === "service_sla" || name === "service_apdex" ? base - (i % 5) * (base / 500) : base + (i % 5) * (base / 20)), isEmptyValue: false }));
         if (!errors.length) data.readMetricsValues = { values: { values } };
+      }
+      if (/getServiceTopology|getServicesTopology|getGlobalTopology/.test(query)) {
+        if (mode === "global-topo-only" && /getServiceTopology|getServicesTopology/.test(query)) return send(400, { errors: [{ message: "Validation error of type FieldUndefined: Field 'getServiceTopology' in type 'Query' is undefined" }], data: null });
+        const [a, b, d] = SERVICES;
+        data.topo = {
+          nodes: [
+            { id: a.id, name: a.name, type: "Tomcat", isReal: true },
+            { id: b.id, name: b.name, type: "Tomcat", isReal: true },
+            { id: d.id, name: d.name, type: "Mysql", isReal: false },
+            { id: "VXNlcg==.0", name: "User", type: "USER", isReal: false },
+            { id: "other.1", name: "far-away", type: "Tomcat", isReal: true },
+            { id: "other2.1", name: "far-away-2", type: "Tomcat", isReal: true },
+          ],
+          calls: [
+            { id: "u-a", source: "VXNlcg==.0", target: a.id, detectPoints: ["SERVER"] },
+            { id: "a-b", source: a.id, target: b.id, detectPoints: ["CLIENT", "SERVER"] },
+            { id: "a-d", source: a.id, target: d.id, detectPoints: ["CLIENT"] },
+            { id: "a-d", source: a.id, target: d.id, detectPoints: ["CLIENT"] },
+            { id: "x-y", source: "other.1", target: "other2.1", detectPoints: ["SERVER"] },
+          ],
+        };
+        // 全局图里才有这对「无关」服务；服务视角的接口不会返回它们
+        if (/getServiceTopology|getServicesTopology/.test(query)) {
+          data.topo.nodes = data.topo.nodes.filter(x => !x.id.startsWith("other"));
+          data.topo.calls = data.topo.calls.filter(x => x.id !== "x-y");
+        }
       }
       if (/readLabeledMetricsValues/.test(query)) {
         data.readLabeledMetricsValues = ["0", "1", "2", "3", "4"].map((label, k) => ({ label, values: { values: Array.from({ length: n }, (_, i) => ({ value: 100 * (k + 1) + i })) } }));

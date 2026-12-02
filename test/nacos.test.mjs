@@ -152,6 +152,12 @@ describe("nacos", { concurrency: 1 }, () => {
     assert.ok(all.items.every(c => !("content" in c)));
     assert.ok(all.items.find(c => c.dataId === "app.yml").size > 10);
     assert.equal((await p.call("nc/configs", { ns: "", dataId: "app" })).total, 1);
+    // 真实 Nacos 的模糊查询只认 *：输入 "ap"、"yml"、"limits" 这类片段也要能查到（网页会自动补 *）
+    assert.equal((await p.call("nc/configs", { ns: "", dataId: "ap" })).items[0].dataId, "app.yml");
+    assert.equal((await p.call("nc/configs", { ns: "", dataId: "yml" })).total, 1);
+    assert.equal((await p.call("nc/configs", { ns: "", dataId: "limit", group: "PRO" })).total, 1);
+    assert.equal((await p.call("nc/configs", { ns: "", dataId: "app*" })).total, 1); // 用户自己写了 * 就原样用
+    assert.equal((await p.call("nc/configs", { ns: "", dataId: "zzz" })).total, 0);
     assert.equal((await p.call("nc/configs", { ns: "", dataId: "app", mode: "accurate" })).total, 0);
     assert.equal((await p.call("nc/configs", { ns: "", dataId: "app.yml", mode: "accurate" })).total, 1);
     assert.equal((await p.call("nc/configs", { ns: "", group: "PROD" })).items[0].dataId, "limits.json");
