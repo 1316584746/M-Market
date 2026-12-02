@@ -46,7 +46,7 @@ th{background:#f8f9fb;font-weight:600;color:#4b5563}
 .kpi{border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;background:#fff}.kpi span{display:block;font-size:11px;color:#6b7280}.kpi b{font-size:17px}
 ol.pri{margin:0;padding-left:22px}ol.pri li{margin:4px 0}
 .tag{display:inline-block;border-radius:4px;padding:0 7px;font-size:11px;line-height:19px;background:#eef0f3;color:#4b5563;white-space:nowrap}
-.tag.critical{background:#fee2e2;color:#b91c1c;font-weight:600}.tag.warn{background:#fef3c7;color:#b45309;font-weight:600}.tag.info{background:#dbeafe;color:#1d4ed8;font-weight:600}.tag.opt{background:#ccfbf1;color:#0f766e}
+.tag.critical{background:#fee2e2;color:#b91c1c;font-weight:600}.tag.warn{background:#fef3c7;color:#b45309;font-weight:600}.tag.info{background:#dbeafe;color:#1d4ed8;font-weight:600}.tag.opt{background:#ccfbf1;color:#0f766e}.tag.cf-fact{background:#dcfce7;color:#15803d}.tag.cf-infer{background:#fef3c7;color:#b45309}.tag.cf-sample{background:#e0e7ff;color:#4338ca}.cfn{font-size:12px;color:#6b7280;margin:2px 0 6px}
 .fd{background:#fff;border:1px solid #e5e7eb;border-left:5px solid #9ca3af;border-radius:10px;padding:12px 18px 14px;margin:12px 0;break-inside:avoid-page}
 .fd.critical{border-left-color:#dc2626}.fd.warn{border-left-color:#d97706}.fd.info{border-left-color:#2563eb}
 .fd h3{margin:0 0 4px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -90,7 +90,8 @@ function kpiList(f) {
 
 function finding(rep, f, idx) {
   const dim = (rep.dims.find(d => d.key === f.dim) || {}).label || f.dim;
-  let h = '<section class="fd ' + f.sev + '" id="f' + idx + '"><h3><span class="tag ' + f.sev + '">' + SEV[f.sev] + "</span>" + (f.kind === "optimize" ? '<span class="tag opt">优化点</span>' : "") + "<span>" + esc(f.title) + '</span><span class="tag">' + esc(dim) + "</span></h3>";
+  let h = '<section class="fd ' + f.sev + '" id="f' + idx + '"><h3><span class="tag ' + f.sev + '">' + SEV[f.sev] + "</span>" + (f.kind === "optimize" ? '<span class="tag opt">优化点</span>' : "") + (f.conf ? '<span class="tag cf-' + f.conf.level + '" title="' + esc(f.conf.note) + '">' + esc(f.conf.label) + "</span>" : "") + "<span>" + esc(f.title) + '</span><span class="tag">' + esc(dim) + "</span></h3>";
+  if (f.conf) h += '<div class="cfn">把握：' + esc(f.conf.label) + "——" + esc(f.conf.note) + "</div>";
   h += "<h4>位置</h4><ul class=\"loc\">" + f.where.slice(0, 12).map(w => '<li><span class="k ' + w.type + '">' + (WK[w.type] || w.type) + "</span><code>" + esc(w.label) + "</code>" + (w.note ? "<span>" + esc(w.note) + "</span>" : "") + (w.snippet && w.snippet.length ? '<pre class="snip" style="width:100%">' + w.snippet.map(s => '<div class="' + (s.hit ? "h" : "") + '"><i>' + s.n + "</i>" + esc(s.t) + "</div>").join("") + "</pre>" : "") + "</li>").join("") + (f.where.length > 12 ? "<li>…还有 " + (f.where.length - 12) + " 处</li>" : "") + "</ul>";
   if (f.evidence.length) h += "<h4>证据</h4><ul>" + f.evidence.map(e => "<li>" + fmt(e) + "</li>").join("") + "</ul>";
   h += "<h4>为什么是问题</h4><div>" + fmt(f.why) + "</div>";

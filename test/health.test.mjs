@@ -580,7 +580,24 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(a.evidence.join("\n"), /这个命名空间里注册的服务有：a \[G\]、b \[G\]/);
     const b = run({ configCount: 0 });
     assert.equal(b.sev, "critical");
+    // 每条结论都带「把握程度」：没查到 → 推断；读到的 → 已核实；抽样链路 → 样本有限
+    assert.equal(a.conf.level, "infer");
+    assert.match(a.conf.label, /推断/);
   });
+
+  it("每条结论都标了把握程度：规则命中是已核实、慢 SQL 是样本有限；报告里能看到", async () => {
+    const p = await start();
+    const { target } = await p.call("sh/save", { target: full() });
+    const j = await runAndWait(p, target.id);
+    const fs2 = j.report.findings;
+    assert.ok(fs2.length > 0);
+    for (const f of fs2) assert.ok(f.conf && f.conf.level && f.conf.label && f.conf.note, f.id);
+    const rule = fs2.find(f => f.id.startsWith("rule-"));
+    if (rule) assert.equal(rule.conf.level, "fact");
+    const sql = fs2.find(f => f.id.startsWith("dep-slow-sql"));
+    if (sql) assert.equal(sql.conf.level, "sample");
+    const html = (await p.call("sh/html", { id: target.id })).html;
+    assert.match(html, /把握：/);  });
   it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };

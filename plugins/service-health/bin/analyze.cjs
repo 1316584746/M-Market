@@ -30,6 +30,27 @@ const median = a => {
 };
 const short = (s, n = 140) => (String(s).length > n ? String(s).slice(0, n) + "…" : String(s));
 
+/**
+ * 每条结论的「把握程度」：让人一眼知道哪条是读到的事实，哪条是推断、哪条样本有限。
+ *   fact   已核实：直接读到的内容（接口返回 / 日志 / 配置 / 代码），不是推测
+ *   metric 指标判断：按指标和通用阈值判断，阈值是经验值
+ *   sample 样本有限：只基于抽样的链路 / 日志行
+ *   infer  推断：根据「没查到」下的结论，不能确定
+ */
+const CONF = {
+  fact: { label: "已核实", note: "直接读到的内容（接口返回 / 日志 / 配置 / 代码），不是推测。" },
+  metric: { label: "指标判断", note: "按指标和通用阈值判断，阈值是经验值，是否算问题请结合业务。" },
+  sample: { label: "样本有限", note: "只基于抽样的链路 / 日志行；没发现或次数多少，都不代表全貌。" },
+  infer: { label: "推断待确认", note: "根据「没查到」推断，不能确定；先按证据和步骤核实，再决定要不要处理。" },
+};
+function confOf(f) {
+  const id = String(f.id || "");
+  let level = "metric";
+  if (/^rule-/.test(id) || /^(avail-(status|comp|unreachable|unhealthy-instances|disabled-instances|zero-weight|single-instance)|obs-(health-details|source-failed|coverage)|err-alarms)/.test(id)) level = "fact";
+  else if (/^(avail-(not-registered|no-instance|instance-mismatch)|obs-(no-traces|no-metrics|sw-service-missing))/.test(id)) level = "infer";
+  else if (/^(dep-|err-(exception|endpoint|log-no-stack))/.test(id)) level = "sample";
+  return { level, ...CONF[level] };
+}
 /** 「Nacos 里找不到服务」的证据：查了什么、Nacos 怎么回的、命名空间里有什么，让人能自己对一遍 */
 function nacosMissEvidence(n) {
   const p = n.probe || {};
@@ -49,7 +70,7 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
   const add = f => {
     const n = (seen.get(f.id) || 0) + 1;
     seen.set(f.id, n);
-    findings.push({ kind: "issue", where: [], evidence: [], steps: [], code: null, benefit: { summary: "", basis: "" }, ...f, id: n > 1 ? f.id + "-" + n : f.id });
+    findings.push({ kind: "issue", where: [], evidence: [], steps: [], code: null, benefit: { summary: "", basis: "" }, ...f, conf: f.conf || confOf(f), id: n > 1 ? f.id + "-" + n : f.id });
   };
   const idx = code && code.index;
   const epWhere = name => {
@@ -832,6 +853,7 @@ function toMarkdown(rep) {
   const opts = rep.findings.filter(f => f.kind === "optimize");
   const one = f => {
     L.push("### [" + sevName[f.sev] + "] " + f.title, "");
+    if (f.conf) L.push("**把握**：" + f.conf.label + "——" + f.conf.note, "");
     if (f.where.length) L.push("**位置**", ...f.where.slice(0, 8).map(w => "- " + w.label + (w.note ? "（" + w.note + "）" : "")), "");
     if (f.evidence.length) L.push("**证据**", ...f.evidence.map(e => "- " + String(e).split("\n").join(" ")), "");
     L.push("**原因**：" + f.why, "");

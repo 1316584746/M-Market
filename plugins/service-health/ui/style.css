@@ -122,6 +122,10 @@ h3 { font-size: 13px; margin: 0 0 8px; }
 .tag.warn { background: rgba(217, 119, 6, .16); color: var(--attn); font-weight: 600; }
 .tag.info { background: rgba(37, 99, 235, .14); color: var(--info); font-weight: 600; }
 .tag.opt { background: rgba(13, 148, 136, .15); color: var(--good); }
+.tag.cf-fact { background: rgba(22, 163, 74, .14); color: var(--good); }
+.tag.cf-infer { background: rgba(217, 119, 6, .16); color: var(--attn); }
+.tag.cf-sample { background: rgba(99, 102, 241, .16); color: #818cf8; }
+.cfn { font-size: 12px; color: var(--color-muted-foreground); margin: 0 0 6px; }
 .fd-b { padding: 4px 14px 14px 14px; border-top: 1px solid var(--color-border); display: none; }
 .fd.open .fd-b { display: block; }
 .fd-b h4 { margin: 14px 0 6px; font-size: 12px; color: var(--color-muted-foreground); font-weight: 600; letter-spacing: .02em; }

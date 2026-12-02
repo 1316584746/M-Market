@@ -355,9 +355,9 @@
   function findingCard(r, f) {
     const open = S.open.has(f.id);
     const loc = f.where.find(w => w.type === "code" || w.type === "config" || w.type === "endpoint") || f.where[0];
-    let h = '<div class="fd ' + f.sev + (open ? " open" : "") + '" id="fd-' + esc(f.id) + '"><button type="button" class="fd-h" data-act="tog" data-id="' + esc(f.id) + '"><span class="tag ' + f.sev + '">' + SEV[f.sev] + '</span>' + (f.kind === "optimize" ? '<span class="tag opt">优化点</span>' : "") + '<span class="t">' + esc(f.title) + '</span><span class="tag">' + esc(dimLabel(r, f.dim)) + "</span>" + (loc ? '<span class="loc" title="' + esc(loc.label) + '">' + esc(loc.label) + "</span>" : "") + '<span class="car">›</span></button>';
+    let h = '<div class="fd ' + f.sev + (open ? " open" : "") + '" id="fd-' + esc(f.id) + '"><button type="button" class="fd-h" data-act="tog" data-id="' + esc(f.id) + '"><span class="tag ' + f.sev + '">' + SEV[f.sev] + '</span>' + (f.kind === "optimize" ? '<span class="tag opt">优化点</span>' : "") + (f.conf ? '<span class="tag cf-' + esc(f.conf.level) + '" title="' + esc(f.conf.note) + '">' + esc(f.conf.label) + "</span>" : "") + '<span class="t">' + esc(f.title) + '</span><span class="tag">' + esc(dimLabel(r, f.dim)) + "</span>" + (loc ? '<span class="loc" title="' + esc(loc.label) + '">' + esc(loc.label) + "</span>" : "") + '<span class="car">›</span></button>';
     if (open) {
-      h += '<div class="fd-b"><h4>位置</h4>' + whereHtml(f);
+      h += '<div class="fd-b">' + (f.conf ? '<div class="cfn">把握：' + esc(f.conf.label) + "——" + esc(f.conf.note) + "</div>" : "") + "<h4>位置</h4>" + whereHtml(f);
       if (f.evidence.length) h += "<h4>证据</h4><ul class=\"ev\">" + f.evidence.map(e => "<li>" + fmt(e) + "</li>").join("") + "</ul>";
       h += "<h4>为什么是问题</h4><p>" + fmt(f.why) + "</p>";
       if (f.steps.length) h += "<h4>怎么改（按顺序）</h4><ol class=\"steps\">" + f.steps.map(s => "<li>" + fmt(s) + "</li>").join("") + "</ol>";
