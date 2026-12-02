@@ -415,9 +415,38 @@
       '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接（只读它们的连接设置，不复制，密码不会显示）</label>" +
       '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", swUrl, "https://skywalking.example.com", "地址（网页根地址）", instAttr(bfSw, bfSw && bfSw.url)) + inp("d-sw-user", swUser, "网关 Basic 账号", "账号", instAttr(bfSw, bfSw && bfSw.user)) + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", readPw(bfSw, bfSw && bfSw.hasPassword)) + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", readPw(bfSw, bfSw && bfSw.hasToken)) + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
       '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", naUrl, "http://10.0.0.5:8848", "地址", instAttr(bfNa, bfNa && bfNa.url)) + inp("d-nacos-ns", naNs, "留空 = public", "命名空间（ID 或名称）", instAttr(bfNa, bfNa && bfNa.namespace)) + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", naUser, "", "账号", instAttr(bfNa, bfNa && bfNa.user)) + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", readPw(bfNa, bfNa && bfNa.hasPassword)) + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
-      '<div class="sec"><h3>日志（阿里云 SLS） <span class="hint">读最近的 ERROR 日志做异常堆栈分析；只读，AccessKey 只存本机、报告里不出现；建议用只有读日志权限的子账号</span></h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
+      '<div class="sec"><h3>日志（阿里云 SLS） <span class="hint">读最近一段时间（默认 60 分钟，下面「时间范围」可改）的 ERROR 日志做异常堆栈分析；只读，AccessKey 只存本机、报告里不出现；建议用只有读日志权限的子账号</span></h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
       '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div><div class="hint">每次检查都会在这里写一份 HTML 和一份 Markdown 报告，文件名是「服务名-日期时间」。</div></div>' +
-      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div>';
+      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="tres" id="dsave-st"></span><span class="hint">填完离开输入框就会自动保存，下次不用再填；账号密码只保存在本机，不会出现在报告里。</span></div></div>';
+  }
+  /** 公共设置：改完离开输入框（或勾选 / 选列表项）就自动保存，不用每次重新填。不重画页面，免得打断正在填的下一个框 */
+  let autoTimer = null;
+  function autoSaveDefaults() {
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(async () => {
+      const st = $("dsave-st");
+      try {
+        if (st) { st.className = "tres"; st.textContent = "保存中…"; }
+        const r = await call("sh/saveDefaults", readDefaults());
+        S.defaults = r;
+        S.dtres = {};
+        // 密码框：已存好，清空输入并改成「已保存」提示，避免下次重复提交
+        for (const id of ["d-sw-pw", "d-sw-token", "d-nacos-pw", "d-log-sk"]) {
+          const e = $(id);
+          if (!e) continue;
+          const sec = id.startsWith("d-sw") ? r.sw : id.startsWith("d-nacos") ? r.nacos : r.log;
+          const has = id === "d-sw-pw" ? sec.hasPassword : id === "d-sw-token" ? sec.hasToken : id === "d-nacos-pw" ? sec.hasPassword : sec.hasAccessKeySecret;
+          if (e.value) e.value = "";
+          if (e.dataset.clear === "1") e.dataset.clear = "";
+          e.placeholder = has ? "已保存；不改就留空" : "";
+        }
+        const st2 = $("dsave-st");
+        if (st2) { st2.className = "tres ok"; st2.textContent = "✓ 已自动保存"; }
+      } catch (e) {
+        const st2 = $("dsave-st");
+        if (st2) { st2.className = "tres bad"; st2.textContent = "✗ 没保存：" + ((e && e.message) || e); }
+      }
+    }, 250);
   }
   function readDefaults() {
     // 回填自已装插件的值，没改就不当成自己填的（勾着「自动使用已装插件」时）；取消勾选后按自己填的保存
@@ -491,7 +520,7 @@
       render();
     }
     else if (act === "eye") { const i = $(b.dataset.for); i.type = i.type === "password" ? "text" : "password"; }
-    else if (act === "clearpw") { const i = $(b.dataset.for); i.dataset.clear = "1"; i.placeholder = "保存后会清掉"; b.remove(); }
+    else if (act === "clearpw") { const i = $(b.dataset.for); i.dataset.clear = "1"; i.placeholder = "保存后会清掉"; b.remove(); if (i.id.startsWith("d-")) autoSaveDefaults(); }
     else if (act === "edit") { S.form = JSON.parse(JSON.stringify(S.targets.find(t => t.id === b.dataset.id))); render(); const e = $("tform"); if (e) e.scrollIntoView(); }
     else if (act === "cancel") { S.form = null; render(); }
     else if (act === "del") {
@@ -552,6 +581,7 @@
     else if (act === "rlatest") { S.viewAt = null; await loadHtml(); render(); }
   });
   document.addEventListener("change", async ev => {
+    if (ev.target.closest && ev.target.closest("#dform") && S.tab === "targets") { autoSaveDefaults(); return; }
     if (ev.target.id === "rsel") { S.viewAt = ev.target.value === String((S.runs[0] || {}).at) ? null : ev.target.value; await loadHtml(); render(); }
   });
   $("svcbtn").addEventListener("click", () => (S.pop ? closePop() : openPop()));
