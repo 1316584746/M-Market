@@ -409,7 +409,8 @@
     const naUser = d.nacos.user || (bfNa ? bfNa.user : "");
     const naNs = d.nacos.namespace || (bfNa ? bfNa.namespace : "");
     const readPw = (bf, has) => (bf && has ? "已读取插件里保存的密码（不显示）" : "");
-    const line = (name, c, who) => '<div class="inst ' + (c ? "ok" : "") + '">' + (c ? "✓ 已读到「" + name + "」插件里保存的连接：<b>" + esc(c.url) + "</b>" + (c.user ? "（账号 " + esc(c.user) + "）" : "") + (c.namespace ? "，命名空间 " + esc(c.namespace) : "") + "。已自动填在下面，「测试连接」旁会显示连得上没有。" : "还没有在「" + name + "」插件里连接过，需要的话在下面填。") + "</div>";
+    // 读到了就已经直接填在下面的输入框里，不用再单独说一遍；没读到才提示一句
+    const line = (name, c) => (c ? "" : '<div class="inst">还没有在「' + name + '」插件里连接过，需要的话在下面填。</div>');
     return '<div class="card form" id="dform"><h3>公共设置 <span class="hint">所有服务共用：服务自己没填 SkyWalking / Nacos 时先用这里的，再用已装插件里的连接（服务名仍用各自的）</span></h3>' +
       line("SkyWalking", ins.sw) + line("Nacos", ins.nacos) +
       '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接（只读它们的连接设置，不复制，密码不会显示）</label>" +
