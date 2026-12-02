@@ -497,6 +497,16 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(txt, /不等于服务已注册|不代表服务注册了/);
     assert.ok(!txt.includes(PASS));
   });
+  it("服务注册在 A 命名空间、配置在 B 命名空间：检查 B 时指出服务在 A（不再只说找不到）", async () => {
+    const p = await start();
+    // dev-ns 里有 ca-studio 的配置，但服务注册在 public（mock 里 public 有 ca-studio 的 2 个实例）
+    nacos.state.configs.set(["dev-ns", "DEFAULT_GROUP", "ca-studio.properties"].join("\u0001"), { id: "9001", dataId: "ca-studio.properties", group: "DEFAULT_GROUP", tenant: "dev-ns", content: "a=1\n", md5: "x", type: "properties", desc: "", appName: "", createTime: 1, modifyTime: 1, createUser: "nacos", createIp: "1.1.1.1", configTags: "" });
+    const { target } = await p.call("sh/save", { target: { name: "elsewhere", service: "ca-studio", nacos: { url: nacos.base, user: USER, password: PASS, namespace: "dev-ns", service: "ca-studio" } } });
+    const j = await runAndWait(p, target.id);
+    const txt = JSON.stringify(j.report);
+    assert.match(txt, /同名服务在命名空间/, "要指出服务在别的命名空间 " + JSON.stringify(j.report.notes) + " " + JSON.stringify(j.report.findings.filter(x => x.source === "nacos").map(x => [x.id, x.sev, x.evidence])));
+    assert.match(txt, /2 个实例/);
+  });
   it("服务的 Logstore 不在配置的 Project 里：自动到账号下别的 Project 找同名 Logstore 再读", async () => {
     const p = await start();
     const r = await p.call("sh/test", { target: { name: "x", service: "moved-once", log: logCfg({ project: "proj-zzz", logstore: "{service}", query: "ERROR" }) }, which: "log" });
