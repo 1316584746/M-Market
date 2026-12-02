@@ -91,3 +91,24 @@ pre.view { margin: 0; padding: 8px 10px; background: var(--color-muted); border-
 .diff .l.del { background: rgba(220, 38, 38, .16); }
 .diff .l.gap { color: var(--color-muted-foreground); background: var(--color-muted); font-style: italic; }
 .diff .l b { display: inline-block; width: 14px; font-weight: 400; color: var(--color-muted-foreground); }
+
+/* 配置内容语法着色：着色层在下、透明文字的文本框在上，滚动同步 */
+:root { --hl-key: #7cb7ff; --hl-str: #a5d6a7; --hl-num: #f0b46a; --hl-kw: #d19af0; --hl-var: #4dd0e1; --hl-cm: #7f8a99; --hl-pn: #8b95a5; --hl-tag: #ff8f8f; --hl-attr: #e6c07b; --hl-sec: #ffcb6b; }
+:root.hl-light { --hl-key: #0b57d0; --hl-str: #137333; --hl-num: #b45309; --hl-kw: #8e24aa; --hl-var: #00838f; --hl-cm: #6b7280; --hl-pn: #6b7280; --hl-tag: #c5221f; --hl-attr: #9a6700; --hl-sec: #9a6700; }
+.t-key { color: var(--hl-key); }
+.t-str { color: var(--hl-str); }
+.t-num { color: var(--hl-num); }
+.t-kw { color: var(--hl-kw); }
+.t-var { color: var(--hl-var); font-weight: 600; }
+.t-cm { color: var(--hl-cm); font-style: italic; }
+.t-pn { color: var(--hl-pn); }
+.t-tag { color: var(--hl-tag); }
+.t-attr { color: var(--hl-attr); }
+.t-sec { color: var(--hl-sec); font-weight: 600; }
+.edwrap { position: relative; border-radius: 6px; background: var(--color-card); }
+.edwrap.ro { background: var(--color-muted); }
+.edwrap > pre.hl, .edwrap > textarea.editor { margin: 0; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 6px; box-sizing: border-box; width: 100%; font: 12px/1.5 ui-monospace, Consolas, monospace; tab-size: 2; white-space: pre; overflow-wrap: normal; word-break: normal; letter-spacing: normal; font-variant-ligatures: none; }
+.edwrap > textarea.editor { display: block; position: relative; background: transparent !important; color: transparent; caret-color: var(--color-foreground); }
+.edwrap > textarea.editor::selection { background: rgba(80, 140, 255, .35); }
+.edwrap > pre.hl { position: absolute; inset: 0; height: 100%; overflow: hidden; pointer-events: none; color: var(--color-foreground); border-color: transparent; padding-bottom: 28px; padding-right: 28px; }
+pre.view { color: var(--color-foreground); }

@@ -393,17 +393,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.1",
+      "latestVersion": "0.1.2",
       "versions": [
         {
-          "version": "0.1.1",
-          "releasedAt": "2026-12-01",
+          "version": "0.1.2",
+          "releasedAt": "2026-12-02",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/nacos-0.1.1.dbxp",
-              "sha256": "034a838de5c364eb7f1a6bcc226cb669ed8a6096649e9fdea536bfc30b537d09",
-              "size": 34711
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/nacos-0.1.2.dbxp",
+              "sha256": "9efebdaab53c46815c8362dcff14ec225be118b042e52fae2250522c18e59d3e",
+              "size": 38593
             }
           ]
         }

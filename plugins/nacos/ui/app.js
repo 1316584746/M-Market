@@ -238,9 +238,12 @@
       field("格式", '<select id="ce-type"' + (view ? " disabled" : "") + ">" + TYPES.map(x => '<option value="' + x + '"' + (x === (c.type || "text") ? " selected" : "") + ">" + x + "</option>").join("") + "</select>") +
       field("归属应用", input("ce-app", c.appName, "可空", view ? "readonly" : "")) +
       "</div>" + field("描述", input("ce-desc", c.desc, "可空", view ? "readonly" : "")) + "</div>" +
-      '<textarea class="dbx-input editor" id="ce-content" spellcheck="false"' + (view ? " readonly" : "") + "></textarea>" +
+      '<div class="edwrap' + (view ? " ro" : "") + '"><pre class="hl" id="ce-hl" aria-hidden="true"></pre><textarea class="dbx-input editor" id="ce-content" spellcheck="false" wrap="off"' + (view ? " readonly" : "") + "></textarea></div>" +
       (c.isNew ? "" : '<p class="hint">MD5 ' + esc(c.md5) + " · 修改时间 " + full(c.modifyTime) + (c.createUser ? " · 创建人 " + esc(c.createUser) : "") + (c.createIp ? " · 来源 " + esc(c.createIp) : "") + "</p>");
     $("ce-content").value = c.content || "";
+    // 语法着色：key / 字符串 / 数字 / 注释 / ${占位符} 各一种颜色；改了格式或 Data ID 也跟着换
+    const repaint = window.NacosHL.bind($("ce-content"), $("ce-hl"), () => val("ce-type"), () => (c.isNew ? val("ce-data") : c.dataId));
+    for (const id of ["ce-type", "ce-data"]) { const e = $(id); if (e) { e.addEventListener("change", repaint); e.addEventListener("input", repaint); } }
   }
   function collectCfg() {
     const c = S.cfg.cur;
@@ -318,7 +321,7 @@
     try {
       const d = await call("nc/historyItem", { ns: S.ns, dataId: c.dataId, group: c.group, nid: h.nid });
       S.cfg.hitem = d;
-      $("hd").innerHTML = '<div class="card" style="margin-top:10px"><div class="row" style="margin-bottom:6px"><b>' + full(d.time) + "</b><span class=\"badge\">" + esc(d.op) + "</span><span class=\"hint\">" + esc(d.user) + " " + esc(d.ip) + '</span><span class="sp"></span><button class="dbx-btn" data-act="hist-diff" type="button">和现在的对比</button>' + (ro() ? "" : '<button class="dbx-btn dbx-btn--primary" data-act="hist-rollback" type="button">回滚到这个版本</button>') + '</div><pre class="view">' + esc(d.content) + "</pre></div>";
+      $("hd").innerHTML = '<div class="card" style="margin-top:10px"><div class="row" style="margin-bottom:6px"><b>' + full(d.time) + "</b><span class=\"badge\">" + esc(d.op) + "</span><span class=\"hint\">" + esc(d.user) + " " + esc(d.ip) + '</span><span class="sp"></span><button class="dbx-btn" data-act="hist-diff" type="button">和现在的对比</button>' + (ro() ? "" : '<button class="dbx-btn dbx-btn--primary" data-act="hist-rollback" type="button">回滚到这个版本</button>') + '</div><pre class="view">' + window.NacosHL.html(d.content, S.cfg.cur.type, S.cfg.cur.dataId) + "</pre></div>";
     } catch (e) { $("hd").innerHTML = '<div class="card">' + failBox(e) + "</div>"; }
   }
   async function currentOf(c) { return call("nc/config", { ns: S.ns, dataId: c.dataId, group: c.group }); }
@@ -514,6 +517,7 @@
       const el = e.target, s = el.selectionStart;
       el.value = el.value.slice(0, s) + "  " + el.value.slice(el.selectionEnd);
       el.selectionStart = el.selectionEnd = s + 2;
+      el.dispatchEvent(new Event("input"));
       return;
     }
     if (e.key !== "Enter") return;
