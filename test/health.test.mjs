@@ -325,6 +325,13 @@ describe("service-health", { concurrency: 1 }, () => {
     for (const k of ["sw", "nacos", "code"]) assert.equal(j.report.sources[k].state, "ok", k + " " + j.report.sources[k].note);
     assert.ok(!(JSON.stringify(j) + (await p.call("sh/html", { id: target.id })).html).includes(PASS));
     // 公共设置里填了就优先用公共设置；关掉「使用已装插件」就不再用
+    // 公共设置里只存了和已装插件相同的地址 / 账号（没有密码）：密码仍用已装插件里的，测试连接要能过；换个地址就不补
+    const sd = await p.call("sh/saveDefaults", { nacos: { url: nacos.base, user: USER } });
+    assert.equal(sd.nacos.hasPassword, true);
+    assert.equal((await p.call("sh/test", { target: {}, which: "nacos", useDefaults: true })).ok, true);
+    const other = await p.call("sh/test", { target: { nacos: { url: nacos.base.replace("127.0.0.1", "localhost"), user: USER } }, which: "nacos", useDefaults: true });
+    assert.equal(other.ok, false);
+    assert.match(other.message, /不对/);
     await p.call("sh/saveDefaults", { useInstalled: false });
     const t2 = (await p.call("sh/targets")).targets[0];
     assert.deepEqual(t2.sources, { http: false, sw: false, nacos: false, code: true, log: false });

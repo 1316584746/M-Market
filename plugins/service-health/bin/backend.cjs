@@ -155,11 +155,35 @@ function publicDefaults() {
     delete out[sec][f];
   }
   const ins = installedConn();
+  // 界面上显示「已保存」：自己存了的，或者和已装插件同一个地址 / 账号（后台会用已装插件里的密码）
+  if (d.useInstalled) {
+    const a = !out.sw.hasPassword && !out.sw.hasToken ? installedSecret("sw", d.sw, ins) : null;
+    if (a) { out.sw.hasPassword = !!a.password; out.sw.hasToken = !!a.token; }
+    const b = !out.nacos.hasPassword ? installedSecret("nacos", d.nacos, ins) : null;
+    if (b) out.nacos.hasPassword = !!b.password;
+  }
   out.installed = {
     sw: ins.sw ? { url: ins.sw.url, user: ins.sw.user, hasPassword: !!ins.sw.password, hasToken: !!ins.sw.token } : null,
     nacos: ins.nacos ? { url: ins.nacos.url, user: ins.nacos.user, namespace: ins.nacos.namespace, hasPassword: !!ins.nacos.password } : null,
   };
   return out;
+}
+/**
+ * 公共设置 / 目标里填了和「已装插件」同一个地址、同一个账号，但没填密码：
+ * 密码用已装插件里存的（界面从来看不到它，所以只能后台补）。不是同一个地址 / 账号就不补，免得把别处的密码发到不认识的地址。
+ */
+const sameOrigin = (a, b) => {
+  try {
+    return new URL(a).origin.toLowerCase() === new URL(b).origin.toLowerCase();
+  } catch {
+    return false;
+  }
+};
+function installedSecret(sec, cur, ins) {
+  const i = ins && ins[sec];
+  if (!i || !cur || !cur.url || !sameOrigin(cur.url, i.url)) return null;
+  if (String(cur.user || "") !== String(i.user || "")) return null;
+  return i;
 }
 /** 检查时真正用的配置：服务自己没填 SkyWalking / Nacos 地址，先用公共设置，再用已装插件里保存的连接（服务名仍然用自己的） */
 function effective(t) {
@@ -181,6 +205,11 @@ function effective(t) {
     if (d.nacos.url) e.nacos = { ...d.nacos, service: e.nacos.service, dataIds: e.nacos.dataIds || d.nacos.dataIds || "" };
     else if (ins.nacos) e.nacos = { ...ins.nacos, group: "", dataIds: e.nacos.dataIds || "", service: e.nacos.service };
   }
+  // 地址 / 账号和已装插件一样、自己没填密码：用已装插件里存的密码
+  const isw = !e.sw.password && !e.sw.token ? installedSecret("sw", e.sw, ins) : null;
+  if (isw) e.sw = { ...e.sw, password: isw.password, token: isw.token };
+  const inc = !e.nacos.password ? installedSecret("nacos", e.nacos, ins) : null;
+  if (inc) e.nacos = { ...e.nacos, password: inc.password };
   return e;
 }
 /** 这个目标的 SkyWalking / Nacos 连接来自哪里：自己填的 / 公共设置 / 已装插件 */
