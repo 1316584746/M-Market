@@ -226,7 +226,7 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
       if (td) where.push({ type: "trace", label: td.traceId });
       const newSla = slaNow != null ? Math.min(100, slaNow + (100 - slaNow) * share) : null;
       add({
-        id: "err-endpoint", dim: "errors", sev: slaNow != null && slaNow < 95 ? "critical" : "warn", source: "sw", title: "端点 " + ep + " 出错最多",
+        id: "err-endpoint", dim: "errors", kind: slaNow != null && slaNow >= 99 ? "optimize" : "issue", sev: slaNow != null && slaNow < 95 ? "critical" : slaNow != null && slaNow >= 99 ? "info" : "warn", source: "sw", title: "端点 " + ep + " 出错最多" + (slaNow != null && slaNow >= 99 ? "（整体成功率 " + fmtPct(slaNow, 2) + "，属于可优化项，不算故障）" : ""),
         where, evidence: ev,
         why: peerErr ? "这个端点的错误来自下游调用 " + peerErr.peer + "（" + peerErr.errors + " 次失败）。下游失败没有被兜住，直接变成了本接口的失败。" : "这个端点占了抽样错误里的大头，修好它对整体成功率改善最明显。",
         steps: [
