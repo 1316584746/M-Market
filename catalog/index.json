@@ -441,17 +441,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.3",
+      "latestVersion": "0.1.4",
       "versions": [
         {
-          "version": "0.1.3",
-          "releasedAt": "2026-12-01",
+          "version": "0.1.4",
+          "releasedAt": "2026-12-02",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.3.dbxp",
-              "sha256": "c67f2b1f218d789031dc0107f2bb9c2d4feff87df5e9a07f5022b5e4a7200b30",
-              "size": 124385
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.4.dbxp",
+              "sha256": "be509ebebd66716b7da45bb34d0908e410e13bcf00526d8142e146c43098e679",
+              "size": 124477
             }
           ]
         }
@@ -486,17 +486,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.3",
+      "latestVersion": "0.1.4",
       "versions": [
         {
-          "version": "0.1.3",
-          "releasedAt": "2026-12-01",
+          "version": "0.1.4",
+          "releasedAt": "2026-12-02",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/skywalking-0.1.3.dbxp",
-              "sha256": "2716c6d4653a81f2eb697d674d3d7cb2cc72a1a99a10b7d7efb5b87e788e8721",
-              "size": 40202
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/skywalking-0.1.4.dbxp",
+              "sha256": "4eb5606ccfacd257c0f4fb622933e46520972ca103c8dbfd83f1b49aa07970ca",
+              "size": 40312
             }
           ]
         }

@@ -111,6 +111,8 @@ export async function startMockSkywalking() {
         data.queryBasicTraces = { traces: err ? all.filter(t => t.isError) : all };
       }
       if (/queryTrace\(/.test(query)) data.queryTrace = { spans: /"t1"/.test(query) ? SPANS : [] };
+      // 9.7：分页对象没有 needTotal，带上会校验失败（和真实服务器的报错一致）
+      if (/getAlarm/.test(query) && /needTotal/.test(query) && mode !== "ok-alarm-total") return send(200, { errors: [{ message: "Validation error (WrongType@[getAlarm]) : argument 'paging' with value 'ObjectValue{objectFields=[ObjectField{name='pageNum', value=IntValue{value=1}}, ObjectField{name='needTotal', value=BooleanValue{value=true}}]}' contains a field not in 'Pagination'" }], data: null });
       if (/getAlarm/.test(query)) data.getAlarm = { total: 1, msgs: [{ startTime: 1000000, scope: "Service", name: "ca-studio 响应时间过高", message: "Response time of service ca-studio is more than 1000ms in 2 minutes of last 10 minutes", tags: [{ key: "level", value: "WARNING" }] }] };
       if (errors.length) return send(200, { errors, data: null });
       send(200, { data });

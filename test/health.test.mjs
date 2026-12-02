@@ -466,6 +466,15 @@ describe("service-health", { concurrency: 1 }, () => {
     await assert.rejects(p.call("sh/logList", { target: { log: { endpoint: sls.endpoint } } }), /AccessKey ID/);
   });
 
+  it("SkyWalking 9.7 的告警查询：分页里带 needTotal 会被拒，去掉后重试，告警照样读到", async () => {
+    const p = await start();
+    const saved = await p.call("sh/save", { target: full() });
+    const rep = (await runAndWait(p, saved.target.id)).report;
+    assert.equal(rep.sources.sw.state, "ok", rep.sources.sw.note);
+    assert.ok(rep.findings.some(f => f.id === "err-alarms"), "应该读到告警：" + rep.findings.map(f => f.id).join());
+    assert.ok(sw.queries.some(x => /getAlarm/.test(x) && !/needTotal/.test(x)), "要有不带 needTotal 的重试");
+  });
+
   it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };

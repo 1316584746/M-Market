@@ -1,7 +1,7 @@
 {
   "id": "skywalking",
   "name": "SkyWalking",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "只读连接你自己的 Apache SkyWalking：服务列表健康一览、服务拓扑（上下游 + 调用线指标）、响应时间 / 吞吐 / 成功率 / Apdex / 百分位 / 失败请求数，端点排行与下钻曲线，实例 JVM（CPU / 堆 / GC / 线程），链路（含调用树和异常堆栈）和告警。可直接粘贴 SkyWalking 的仪表盘地址；前面有网关账号密码也能用，凭据只保存在本机。",
   "publisher": "M-Market",
   "license": "MIT",

@@ -938,7 +938,9 @@ async function endpointMetrics({ service, endpoint, range } = {}) {
 async function alarms({ keyword, range, size } = {}) {
   const dur = await durationOf(range || "24h");
   const kw = String(keyword || "").trim().slice(0, 200);
-  const r = await gql(`{ getAlarm(duration: ${dur.gql}, ${kw ? `keyword: ${q(kw)}, ` : ""}paging: { pageNum: 1, pageSize: ${num(size, 1, 100, 30)}, needTotal: true }) { total msgs { startTime scope name message tags { key value } } } }`);
+  // 9.7 的分页对象里没有 needTotal（带上会校验失败），老版本才要：先带、被拒再去掉；再不行去掉 tags 字段
+  const alarmQ = (total, tags) => `{ getAlarm(duration: ${dur.gql}, ${kw ? `keyword: ${q(kw)}, ` : ""}paging: { pageNum: 1, pageSize: ${num(size, 1, 100, 30)}${total ? ", needTotal: true" : ""} }) { total msgs { startTime scope name message${tags ? " tags { key value }" : ""} } } }`;
+  const r = await firstOk([alarmQ(true, true), alarmQ(false, true), alarmQ(false, false)]);
   const a = (r.data && r.data.getAlarm) || {};
   return {
     total: Number(a.total) || 0,

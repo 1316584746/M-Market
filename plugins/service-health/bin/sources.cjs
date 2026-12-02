@@ -372,7 +372,15 @@ async function swCheck(s, svcName) {
 
   // 告警
   const alarmRaw = await safe("告警", async () => {
-    const r = await gql(`{ getAlarm(duration: ${day.gql}, keyword: ${q(svcName)}, paging: { pageNum: 1, pageSize: 20, needTotal: true }) { total msgs { startTime scope name message } } }`);
+    // 9.7 的分页对象里没有 needTotal：先带、被拒再去掉
+    const aq = total => `{ getAlarm(duration: ${day.gql}, keyword: ${q(svcName)}, paging: { pageNum: 1, pageSize: 20${total ? ", needTotal: true" : ""} }) { total msgs { startTime scope name message } } }`;
+    let r;
+    try {
+      r = await gql(aq(true));
+    } catch (e) {
+      if (!/Validation|Cannot query|undefined|syntax|invalid|WrongType|400/i.test(String(e.message))) throw e;
+      r = await gql(aq(false));
+    }
     return r.getAlarm || { total: 0, msgs: [] };
   }, { total: 0, msgs: [] });
 

@@ -271,6 +271,14 @@ describe("skywalking", { concurrency: 1 }, () => {
     assert.equal(a.total, 1);
     assert.equal(a.items[0].scope, "Service");
     assert.match(mock.queries.at(-1), /keyword: "ca-studio"/);
+    assert.ok(!/needTotal/.test(mock.queries.at(-1)), "9.7 不认 needTotal，要去掉重试");
+    mock.setMode("ok-alarm-total"); // 老版本认 needTotal：第一种写法就成功
+    try {
+      assert.equal((await p.call("sw/alarms", { keyword: "ca-studio" })).total, 1);
+      assert.match(mock.queries.at(-1), /needTotal: true/);
+    } finally {
+      mock.setMode("ok");
+    }
     const names = (await p.call("mcp/tools")).tools.map(t => t.name).sort();
     assert.deepEqual(names, ["skywalking_alarms", "skywalking_endpoints", "skywalking_instances", "skywalking_service_metrics", "skywalking_services", "skywalking_status", "skywalking_topology", "skywalking_trace", "skywalking_traces"]);
     const all = [];
