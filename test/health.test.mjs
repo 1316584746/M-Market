@@ -466,6 +466,24 @@ describe("service-health", { concurrency: 1 }, () => {
     await assert.rejects(p.call("sh/logList", { target: { log: { endpoint: sls.endpoint } } }), /AccessKey ID/);
   });
 
+  it("按左上角的服务名自动找 Project；soft 模式出错当结果返回，不抛", async () => {
+    const p = await start();
+    const r = await p.call("sh/logFind", { target: { log: logCfg() }, names: ["svc-a", "SVC-B", "not-a-logstore"] });
+    assert.equal(r.found.length, 2, "两个 Project 里都有这些 Logstore");
+    assert.deepEqual(r.found[0].matched.sort(), ["svc-a", "svc-b"]);
+    assert.equal(r.found[0].matchedCount, 2);
+    assert.ok(r.scanned >= 2);
+    const none = await p.call("sh/logFind", { target: { log: logCfg() }, names: ["nothing-here"] });
+    assert.deepEqual(none.found, []);
+    // soft：没有服务名 / 密钥错都只返回 error，不抛（界面自动联动时不弹红条）
+    const e1 = await p.call("sh/logFind", { target: { log: logCfg() }, names: [], soft: true });
+    assert.match(e1.error, /没有可对照的服务名/);
+    const e2 = await p.call("sh/logList", { target: { log: logCfg({ accessKeySecret: "wrong-secret-xyz" }) }, soft: true });
+    assert.match(e2.error, /AccessKey 不对/);
+    assert.ok(!e2.error.includes("wrong-secret-xyz") && !e2.error.includes(SK));
+    await assert.rejects(p.call("sh/logFind", { target: { log: logCfg() }, names: [] }), /没有可对照的服务名/);
+  });
+
   it("SkyWalking 9.7 的告警查询：分页里带 needTotal 会被拒，去掉后重试，告警照样读到", async () => {
     const p = await start();
     const saved = await p.call("sh/save", { target: full() });

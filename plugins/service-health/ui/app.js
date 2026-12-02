@@ -390,9 +390,10 @@
   }
 
   // ───────── 目标管理 ─────────
+  const MASK = "••••••••"; // 已保存的密码只显示成这个，真正的值不会传回界面
   const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const inp = (id, v, ph, label, extra) => '<label class="fld">' + esc(label) + '<input class="dbx-input" id="' + id + '" value="' + esc(v || "") + '" placeholder="' + esc(ph || "") + '" ' + (extra || "") + " autocomplete=\"off\" /></label>";
-  const pwf = (id, has, label, ph) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" type="password" placeholder="' + esc(has ? "已保存；不改就留空" : ph || "") + '" autocomplete="new-password" /><button type="button" class="eye" data-act="eye" data-for="' + id + '" title="显示 / 隐藏" aria-label="显示 / 隐藏">' + EYE + "</button></span>" + (has ? '<span><button type="button" class="lnk bad" data-act="clearpw" data-for="' + id + '">清除已保存的</button></span>' : "") + "</label>";
+  const pwf = (id, has, label, ph) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" type="password"' + (has ? ' value="' + MASK + '" data-mask="1"' : "") + ' placeholder="' + esc(ph || "") + '" autocomplete="new-password" /><button type="button" class="eye" data-act="eye" data-for="' + id + '" title="显示 / 隐藏" aria-label="显示 / 隐藏">' + EYE + "</button></span></label>";
   const combo = (id, v, ph, label, kind) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" value="' + esc(v || "") + '" placeholder="' + esc(ph || "") + '" autocomplete="off" /><button type="button" class="eye" data-act="combo" data-for="' + id + '" data-kind="' + kind + '" title="从账号里选" aria-label="从账号里选">▾</button></span></label>';
   const logFields = (p, v, isDef) => '<div class="g2">' + inp(p + "-endpoint", v.endpoint, "us-west-1.log.aliyuncs.com", "Endpoint（不含 Project）") + combo(p + "-project", v.project, isDef ? "my-project，或 {service}" : "留空 = 用公共设置；可写 {service}", "Project", "project") + combo(p + "-logstore", v.logstore, isDef ? "app-log，或 {service}" : "留空 = 用公共设置；可写 {service}", "Logstore", "logstore") + '</div><div class="g2">' + inp(p + "-ak", v.accessKeyId, "LTAI…", "AccessKey ID") + pwf(p + "-sk", v.hasAccessKeySecret, "AccessKey Secret", "") + inp(p + "-query", v.query, "ERROR（可写 {service}，例如 level: ERROR and service: {service}）", "查询语句") + '</div><div class="g2">' + inp(p + "-win", v.windowMin, "60", "时间范围（分钟，默认 60）") + inp(p + "-max", v.maxLines, "200", "最多读取行数（默认 200）") + inp(p + "-sec", v.budgetSec, "75", "读日志总时限（秒，默认 75）") + '</div><div class="row"><span class="tres" id="' + p + '-lres"></span></div>';
   const testRow = which => '<div class="row"><button type="button" class="dbx-btn" data-act="test" data-w="' + which + '">测试连接</button><span class="tres" id="tr-' + which + '"></span></div>';
@@ -410,11 +411,10 @@
     const naUrl = d.nacos.url || (bfNa ? bfNa.url : "");
     const naUser = d.nacos.user || (bfNa ? bfNa.user : "");
     const naNs = d.nacos.namespace || (bfNa ? bfNa.namespace : "");
-    const readPw = (bf, has) => (bf && has ? "已读取插件里保存的密码（不显示）" : "");
     return '<div class="card form" id="dform"><h3>公共设置</h3>' +
       '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接</label>" +
-      '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", swUrl, "https://skywalking.example.com", "地址（网页根地址）", instAttr(bfSw, bfSw && bfSw.url)) + inp("d-sw-user", swUser, "网关 Basic 账号", "账号", instAttr(bfSw, bfSw && bfSw.user)) + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", readPw(bfSw, bfSw && bfSw.hasPassword)) + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", readPw(bfSw, bfSw && bfSw.hasToken)) + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
-      '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", naUrl, "http://10.0.0.5:8848", "地址", instAttr(bfNa, bfNa && bfNa.url)) + inp("d-nacos-ns", naNs, "留空 = public", "命名空间（ID 或名称）", instAttr(bfNa, bfNa && bfNa.namespace)) + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", naUser, "", "账号", instAttr(bfNa, bfNa && bfNa.user)) + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", readPw(bfNa, bfNa && bfNa.hasPassword)) + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
+      '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", swUrl, "https://skywalking.example.com", "地址（网页根地址）", instAttr(bfSw, bfSw && bfSw.url)) + inp("d-sw-user", swUser, "网关 Basic 账号", "账号", instAttr(bfSw, bfSw && bfSw.user)) + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword || !!(bfSw && bfSw.hasPassword), "密码", "") + pwf("d-sw-token", d.sw.hasToken || !!(bfSw && bfSw.hasToken), "令牌（有就填，优先于账号）", "") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
+      '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", naUrl, "http://10.0.0.5:8848", "地址", instAttr(bfNa, bfNa && bfNa.url)) + inp("d-nacos-ns", naNs, "留空 = public", "命名空间（ID 或名称）", instAttr(bfNa, bfNa && bfNa.namespace)) + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", naUser, "", "账号", instAttr(bfNa, bfNa && bfNa.user)) + pwf("d-nacos-pw", d.nacos.hasPassword || !!(bfNa && bfNa.hasPassword), "密码", "") + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
       '<div class="sec"><h3>日志（阿里云 SLS）</h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
       '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div></div>' +
       '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="tres" id="dsave-st"></span></div></div>';
@@ -438,9 +438,8 @@
           if (!e) continue;
           const sec = id.startsWith("d-sw") ? r.sw : id.startsWith("d-nacos") ? r.nacos : r.log;
           const has = id === "d-sw-pw" ? sec.hasPassword : id === "d-sw-token" ? sec.hasToken : id === "d-nacos-pw" ? sec.hasPassword : sec.hasAccessKeySecret;
-          if (e.value) e.value = "";
-          if (e.dataset.clear === "1") e.dataset.clear = "";
-          e.placeholder = has ? "已保存；不改就留空" : "";
+          if (!e.value || (e.dataset.mask && e.value === MASK)) continue;
+          if (has) { e.value = MASK; e.dataset.mask = "1"; }
         }
         const st2 = $("dsave-st");
         if (st2) { st2.className = "tres ok"; st2.textContent = "✓ 已自动保存"; }
@@ -457,6 +456,14 @@
    * 选了 Project 就读出它的 Logstore，Logstore 只剩一个自动填上，原来的不在新 Project 里就清掉。
    */
   const LL = {};
+  /** 左上角服务列表里所有的服务名（代码仓库 + SkyWalking + SLS + 已建目标） */
+  function knownServices() {
+    const set = new Set();
+    ((S.services && S.services.items) || []).forEach(i => set.add(i.service));
+    (S.targets || []).forEach(t => { set.add(t.service); set.add(t.name); });
+    ((S.remote && S.remote.items) || []).forEach(i => set.add(i.service));
+    return [...set].filter(Boolean).slice(0, 400);
+  }
   async function linkLogs(p, force, projectChanged) {
     const isDef = p === "d-log";
     if (!$(p + "-project")) return;
@@ -478,7 +485,24 @@
         st.key = key; st.projects = r.projects || []; st.stores = [];
         if (out) { out.className = "tres ok"; out.textContent = "✓ 账号下有 " + st.projects.length + " 个 Project"; }
       }
-      const project = gv(p + "-project");
+      let project = gv(p + "-project");
+      const bad = !!project && !/\{service\}/.test(project) && st.projects.length > 0 && !st.projects.some(x => x.name === project);
+      // Project 没填、或填的不是账号下的 Project：拿左上角的服务名去对每个 Project 里的 Logstore，自动找出装着这些服务的那个
+      if (isDef && (!project || bad) && st.autoKey !== key + "|" + project) {
+        st.autoKey = key + "|" + project;
+        if (out) { out.className = "tres"; out.textContent = "按左上角的服务找 Project…"; }
+        const fr = await call("sh/logFind", { target: readDefaults(), useDefaults: true, names: knownServices(), soft: true }, 150000);
+        if (fr.error) throw new Error(fr.error);
+        if (fr.found.length) {
+          const best = fr.found[0];
+          $(p + "-project").value = best.project;
+          const ls0 = $(p + "-logstore");
+          if (ls0 && !ls0.value.trim()) ls0.value = "{service}";
+          project = best.project;
+          changed = true;
+          if (out) { out.className = "tres ok"; out.textContent = "✓ 按左上角的服务自动找到 Project：" + best.project + "（匹配 " + best.matchedCount + " 个服务）"; }
+        } else if (out) { out.className = "tres bad"; out.textContent = "✗ 没找到装着左上角这些服务的 Project（对照了 " + fr.scanned + " 个 Project 的 Logstore）"; }
+      }
       if (project && !/\{service\}/.test(project) && st.projects.length && !st.projects.some(x => x.name === project)) {
         st.stores = [];
         if (out) { out.className = "tres bad"; out.textContent = "✗ 账号下没有叫「" + project + "」的 Project（Project 是装 Logstore 的上一层，点右边 ▾ 选）"; }
@@ -497,7 +521,7 @@
       if (out) { out.className = "tres bad"; out.textContent = "✗ " + ((e && e.message) || e); }
     }
     st.busy = false;
-    if (changed && isDef) autoSaveDefaults();
+    if (changed && isDef) autoSaveDefaults(() => loadRemote(true));
     if ($("cpop")) { const b = $("cpop").parentNode.querySelector("[data-act=combo]"); if (b) openCombo(b); }
     const again = st.again; st.again = null;
     if (again) linkLogs(p, again.force, again.projectChanged);
@@ -543,7 +567,7 @@
       '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '</div></div>';
     return h;
   }
-  const gv = id => { const e = $(id); return e ? e.value.trim() : ""; };
+  const gv = id => { const e = $(id); const v = e ? e.value.trim() : ""; return e && e.dataset.mask && v === MASK ? "" : v; };
   function readForm() {
     const f = S.form || {};
     const sec = (name, fields) => Object.fromEntries(fields.map(([k, id]) => [k, gv(id)]));
@@ -645,10 +669,11 @@
   });
   document.addEventListener("change", async ev => {
     const lm = /^(d|f)-log-(endpoint|ak|sk|project|logstore)$/.exec(ev.target.id || "");
-    if (ev.target.closest && ev.target.closest("#dform") && S.tab === "targets") { autoSaveDefaults(lm && lm[2] !== "logstore" ? () => linkLogs("d-log", false, lm[2] === "project") : null); return; }
+    if (ev.target.closest && ev.target.closest("#dform") && S.tab === "targets") { autoSaveDefaults(lm && lm[2] !== "logstore" ? () => { linkLogs("d-log", false, lm[2] === "project"); loadRemote(true); } : null); return; }
     if (lm && lm[1] === "f" && lm[2] !== "logstore") { linkLogs("f-log", false, lm[2] === "project"); return; }
     if (ev.target.id === "rsel") { S.viewAt = ev.target.value === String((S.runs[0] || {}).at) ? null : ev.target.value; await loadHtml(); render(); }
   });
+  document.addEventListener("focusin", ev => { const e = ev.target; if (e && e.dataset && e.dataset.mask && e.value === MASK) e.select(); });
   $("svcbtn").addEventListener("click", () => (S.pop ? closePop() : openPop()));
   $("svcref").addEventListener("click", async () => { await loadServices(true); renderSwitcher(); loadRemote(true).then(() => toast("已重新同步：代码仓库 + SkyWalking / SLS")); });
   $("svcq").addEventListener("input", e => { S.pq = e.target.value; S.hl = 0; renderSwitcher(); });

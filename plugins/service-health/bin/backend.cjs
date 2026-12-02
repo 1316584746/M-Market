@@ -612,6 +612,40 @@ async function logList(p) {
   }
 }
 
+/** 账号下哪个 Project 里装着这些服务（Logstore 和服务同名）：界面用左上角的服务名来对，自动找出 Project */
+const SYS_PROJECT = /^(cms-|default-cms|proj-xtrace|oss-log|sls-alert|log-service|workspace-)/;
+async function logFind(p) {
+  let t = null;
+  try {
+    t = formTarget(p);
+    const names = [...new Set((Array.isArray(p.names) ? p.names : []).map(x => str(x, 200).toLowerCase()).filter(Boolean))].slice(0, 400);
+    if (!names.length) throw new Error("没有可对照的服务名：左上角的服务列表里还没有服务");
+    const cands = (await slsList(t.log, "")).projects.map(x => x.name).filter(n => !SYS_PROJECT.test(n)).slice(0, 60);
+    const found = [];
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        while (next < cands.length) {
+          const name = cands[next++];
+          try {
+            const r = await slsList(t.log, name);
+            const hit = r.logstores.filter(s => names.includes(s.toLowerCase()));
+            if (hit.length) found.push({ project: name, matched: hit.slice(0, 30), matchedCount: hit.length, total: r.logstores.length });
+          } catch {
+            /* 这个 Project 没权限或读不了：跳过 */
+          }
+        }
+      }),
+    );
+    found.sort((a, b) => b.matchedCount - a.matchedCount || a.total - b.total || (a.project < b.project ? -1 : 1));
+    return { found: found.slice(0, 5), scanned: cands.length };
+  } catch (e) {
+    const msg = t ? scrubText(e.message, t) : e.message;
+    if (p.soft) return { found: [], scanned: 0, error: msg };
+    throw new Error(msg);
+  }
+}
+
 async function testSource(p) {
   const old = p.useDefaults ? { id: "", sw: allDefaults().sw, nacos: allDefaults().nacos, log: allDefaults().log, http: {}, code: {} } : p.target && p.target.id ? allTargets().find(x => x.id === p.target.id) : null;
   const t = effective(normTarget(p.target || {}, old));
@@ -693,6 +727,7 @@ serve({
     "sh/delete": async p => deleteTarget(p || {}),
     "sh/test": async p => testSource(p || {}),
     "sh/logList": async p => logList(p || {}),
+    "sh/logFind": async p => logFind(p || {}),
     "sh/run": async p => startRun(p || {}),
     "sh/job": async p => jobStatus(p || {}),
     "sh/last": async p => lastReport(p || {}),
