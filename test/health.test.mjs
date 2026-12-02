@@ -475,6 +475,40 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.ok(sw.queries.some(x => /getAlarm/.test(x) && !/needTotal/.test(x)), "要有不带 needTotal 的重试");
   });
 
+  it("同步：SkyWalking 里的服务 + SLS 默认 Project 的 Logstore 列在服务下拉里，选一个自动建目标", async () => {
+    const p = await start();
+    // 什么都没配：不报错，说明没法同步
+    const none = await p.call("sh/remote", {});
+    assert.deepEqual(none.items, []);
+    assert.deepEqual(none.sources, { sw: false, log: false });
+    await p.call("sh/saveDefaults", { useInstalled: false, sw: { url: sw.base }, log: logCfg({ project: "p-def", logstore: "{service}" }) });
+    const r = await p.call("sh/remote", { refresh: true });
+    assert.deepEqual(r.sources, { sw: true, log: true });
+    assert.deepEqual(r.items.map(i => i.service), ["ca-studio", "svc-a", "svc-b"]);
+    assert.deepEqual(r.items[0].from, ["sw"]);
+    assert.deepEqual(r.items[1].from, ["log"]);
+    assert.equal(r.errors.length, 0);
+    // 选一个：自动建目标，SkyWalking / 日志走公共设置；重复选不会重复建
+    const a = await p.call("sh/adoptRemote", { service: "svc-a" });
+    assert.equal(a.created, true);
+    assert.equal(a.target.service, "svc-a");
+    assert.equal(a.target.inherits.log, true);
+    assert.equal(a.target.sources.log, true);
+    assert.equal((await p.call("sh/adoptRemote", { service: "svc-a" })).created, false);
+    assert.equal((await p.call("sh/remote", {})).items.find(i => i.service === "svc-a").targetId, a.target.id);
+    await assert.rejects(p.call("sh/adoptRemote", { service: 'bad"name' }), /不合法/);
+    // 建出来的目标能直接检查（只有日志 + SkyWalking 公共设置）
+    const rep = (await runAndWait(p, a.target.id)).report;
+    assert.equal(rep.sources.log.state, "ok", rep.sources.log.note);
+    // 某一路失败只记在 errors 里，另一路照常；错误里没有密钥
+    await p.call("sh/saveDefaults", { sw: { url: sw.base }, log: logCfg({ project: "p-def", logstore: "{service}", accessKeySecret: "wrong-secret-xyz" }) });
+    const part = await p.call("sh/remote", { refresh: true });
+    assert.ok(part.items.some(i => i.service === "ca-studio"));
+    assert.equal(part.errors.length, 1);
+    assert.equal(part.errors[0].src, "log");
+    assert.ok(!JSON.stringify(part).includes("wrong-secret-xyz") && !JSON.stringify(part).includes(SK));
+  });
+
   it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };

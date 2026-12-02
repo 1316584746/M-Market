@@ -20,7 +20,7 @@
   const S = {
     tab: "over", targets: [], cur: "", report: null, history: [], job: null, poll: 0,
     f: { dim: "", sev: "", kind: "", q: "" }, open: new Set(), snip: new Set(), form: null, ftest: {}, loading: true,
-    services: { items: [], skipped: [], repoCount: 0, source: "" }, defaults: null,
+    services: { items: [], skipped: [], repoCount: 0, source: "" }, defaults: null, remote: { items: [], errors: [], sources: {}, loaded: false, loading: false },
     pop: false, pq: "", hl: 0, runs: [], viewAt: null, html: "", htmlName: "", viewRep: null,
   };
   const curT = () => S.targets.find(t => t.id === S.cur) || null;
@@ -53,6 +53,12 @@
   async function loadServices(refresh) {
     try { S.services = await call("sh/services", { refresh: !!refresh }); } catch (e) { toast(e.message || String(e)); }
   }
+  /** 同步 SkyWalking / SLS 里的服务：后台取，不挡界面；取回来刷新下拉 */
+  function loadRemote(refresh) {
+    S.remote.loading = true;
+    if (S.pop) renderSwitcher();
+    return call("sh/remote", { refresh: !!refresh }, 90000).then(r => { S.remote = { ...r, loaded: true, loading: false }; }).catch(e => { S.remote = { items: [], errors: [{ src: "all", message: (e && e.message) || String(e) }], sources: {}, loaded: true, loading: false }; }).then(() => { if (S.pop) renderSwitcher(); });
+  }
   async function loadLast() {
     S.report = null; S.history = []; S.runs = []; S.html = ""; S.viewAt = null; S.viewRep = null;
     if (S.cur) {
@@ -76,6 +82,7 @@
     } catch (e) { $("view").innerHTML = '<div class="errt">' + esc(e.message || e) + "</div>"; return; }
     S.loading = false;
     render();
+    loadRemote(false);
   }
 
   // ───────── 检查 ─────────
@@ -148,27 +155,34 @@
     const hit = (...a) => !q || a.some(x => String(x || "").toLowerCase().includes(q));
     const have = S.targets.filter(t => hit(t.name, t.service, t.repo)).map(t => ({ kind: "t", id: t.id, label: t.name, repo: t.repo || "", last: t.last }));
     const repo = S.services.items.filter(i => !i.targetId && hit(i.service, i.repo)).map(i => ({ kind: "r", key: i.key, label: i.service, repo: i.repo }));
-    return { have, repo, all: [...have, ...repo] };
+    // SkyWalking / SLS 里的服务：已经有目标的、代码仓库里已列出的不重复显示
+    const taken = new Set([...S.services.items.map(i => i.service.toLowerCase()), ...S.targets.flatMap(t => [t.name, t.service]).map(x => String(x || "").toLowerCase())]);
+    const FROM = { sw: "SkyWalking", log: "SLS" };
+    const remote = (S.remote.items || []).filter(i => !i.targetId && !taken.has(i.service.toLowerCase()) && hit(i.service)).map(i => ({ kind: "s", key: i.service, label: i.service, from: i.from.map(x => FROM[x] || x).join(" + ") }));
+    return { have, repo, remote, all: [...have, ...repo, ...remote] };
   }
   function renderSwitcher() {
     const t = curT();
     $("svcname").textContent = t ? t.name : "选择服务";
     if (!S.pop) return;
-    const { have, repo, all } = popItems();
+    const { have, repo, remote, all } = popItems();
     if (S.hl >= all.length) S.hl = Math.max(0, all.length - 1);
     let idx = 0;
     const row = it => {
       const i = idx++;
-      return '<button type="button" class="pit' + (i === S.hl ? " hl" : "") + (it.kind === "t" && it.id === S.cur ? " cur" : "") + '" data-i="' + i + '" data-kind="' + it.kind + '" data-id="' + esc(it.id || it.key) + '"><span class="nm" title="' + esc(it.label) + '">' + esc(it.label) + "</span>" + (it.repo ? '<span class="rp" title="仓库 ' + esc(it.repo) + '">' + esc(it.repo) + "</span>" : "") + (it.kind === "t" ? (it.last ? '<span class="sc ' + scoreCls(it.last.score) + '" title="最近一次 ' + when(it.last.at) + '">' + it.last.score + "</span>" : '<span class="nw">没检查过</span>') : '<span class="nw">未配置</span>') + "</button>";
+      return '<button type="button" class="pit' + (i === S.hl ? " hl" : "") + (it.kind === "t" && it.id === S.cur ? " cur" : "") + '" data-i="' + i + '" data-kind="' + it.kind + '" data-id="' + esc(it.id || it.key) + '"><span class="nm" title="' + esc(it.label) + '">' + esc(it.label) + "</span>" + (it.repo ? '<span class="rp" title="仓库 ' + esc(it.repo) + '">' + esc(it.repo) + "</span>" : "") + (it.from ? '<span class="rp" title="来自 ' + esc(it.from) + '">' + esc(it.from) + "</span>" : "") + (it.kind === "t" ? (it.last ? '<span class="sc ' + scoreCls(it.last.score) + '" title="最近一次 ' + when(it.last.at) + '">' + it.last.score + "</span>" : '<span class="nw">没检查过</span>') : '<span class="nw">未配置</span>') + "</button>";
     };
     let h = "";
     if (have.length) h += '<div class="pgrp">已配置的服务（' + have.length + "）</div>" + have.map(row).join("");
     if (repo.length) h += '<div class="pgrp">代码仓库里的服务（' + repo.length + "）· 选中后自动建立检查目标</div>" + repo.map(row).join("");
+    if (remote.length) h += '<div class="pgrp">SkyWalking / SLS 里的服务（' + remote.length + "）· 选中后自动建立检查目标</div>" + remote.map(row).join("");
     if (!h) h = '<div class="pempty">' + (S.services.repoCount || S.targets.length ? "没有符合“" + esc(S.pq) + "”的服务" : "M-Harness 里还没有登记代码仓库，也没有手动添加的目标") + "</div>";
     $("plist").innerHTML = h;
     const sk = S.services.skipped || [];
-    $("pinfo").textContent = (S.services.repoCount ? S.services.repoCount + " 个已登记仓库" : "没有已登记的仓库") + (sk.length ? "，跳过 " + sk.length + " 个" : "");
-    $("pinfo").title = sk.map(s => s.repo + "：" + s.why).join("\n");
+    const rs = S.remote.sources || {};
+    const rerr = (S.remote.errors || []).map(e => (e.src === "sw" ? "SkyWalking" : e.src === "log" ? "SLS" : "同步") + "：" + e.message);
+    $("pinfo").textContent = (S.services.repoCount ? S.services.repoCount + " 个已登记仓库" : "没有已登记的仓库") + (sk.length ? "，跳过 " + sk.length + " 个" : "") + (S.remote.loading ? " · 正在同步 SkyWalking / SLS…" : rs.sw || rs.log ? " · 已同步 " + [rs.sw && "SkyWalking", rs.log && "SLS"].filter(Boolean).join(" / ") + " " + (S.remote.items || []).length + " 个服务" : " · 没配 SkyWalking / SLS，没法同步") + (rerr.length ? "（有失败，鼠标放这里看原因）" : "");
+    $("pinfo").title = sk.map(s => s.repo + "：" + s.why).concat(rerr).join("\n");
     const cur = $("plist").querySelector(".hl");
     if (cur) cur.scrollIntoView({ block: "nearest" });
   }
@@ -182,7 +196,13 @@
   async function choose(kind, id) {
     closePop();
     try {
-      if (kind === "r") {
+      if (kind === "s") {
+        const r = await call("sh/adoptRemote", { service: id });
+        await loadTargets(false);
+        (S.remote.items || []).forEach(i => { if (i.service === id) i.targetId = r.target.id; });
+        S.cur = r.target.id;
+        toast(r.created ? "已为 " + r.target.name + " 建立检查目标" + (r.target.code && r.target.code.dir ? "（代码目录：" + r.target.code.dir + "）" : "（没找到对应的代码仓库，只检查线上数据）") : "已切换");
+      } else if (kind === "r") {
         const r = await call("sh/adopt", { key: id });
         await loadTargets(false);
         await loadServices(false);
@@ -373,16 +393,16 @@
   }
   function viewTargets() {
     const tag = t => (t.repo ? '<span class="tagx" title="来自代码仓库">仓库 ' + esc(t.repo) + "</span>" : "") + (t.inherits && t.inherits.sw ? '<span class="tagx inh">SkyWalking 用' + (t.connFrom && t.connFrom.sw === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.nacos ? '<span class="tagx inh">Nacos 用' + (t.connFrom && t.connFrom.nacos === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.log ? '<span class="tagx inh">日志用公共设置</span>' : "");
-    let h = defaultsCard() + '<h3 style="margin:14px 0 8px">检查目标（' + S.targets.length + '）</h3><div class="tg-list">' + (S.targets.length ? S.targets.map(t => '<div class="card tg"><span class="nm">' + esc(t.name) + '</span><span class="hint">' + esc(t.service) + "</span>" + tag(t) + '<span class="sp"></span><span class="hint">' + esc(srcNames(t.sources)) + '</span><button type="button" class="lnk" data-act="edit" data-id="' + esc(t.id) + '">编辑</button><button type="button" class="lnk bad" data-act="del" data-id="' + esc(t.id) + '">删除</button></div>').join("") : '<div class="empty"><b>还没有检查目标</b>在左上角的服务列表里选一个代码仓库里的服务，会自动建立；也可以在下面手动添加。</div>') + "</div>";
+    let h = defaultsCard() + '<h3 style="margin:14px 0 8px">检查目标（' + S.targets.length + '）</h3><div class="tg-list">' + (S.targets.length ? S.targets.map(t => '<div class="card tg"><span class="nm">' + esc(t.name) + '</span><span class="hint">' + esc(t.service) + "</span>" + tag(t) + '<span class="sp"></span><span class="hint">' + esc(srcNames(t.sources)) + '</span><button type="button" class="lnk" data-act="edit" data-id="' + esc(t.id) + '">编辑</button><button type="button" class="lnk bad" data-act="del" data-id="' + esc(t.id) + '">删除</button></div>').join("") : '<div class="empty"><b>还没有检查目标</b>左上角的服务列表会同步代码仓库、SkyWalking、SLS 里的服务，选一个就自动建立。</div>') + "</div>";
     const f = S.form || { name: "", service: "", http: {}, sw: {}, nacos: {}, code: {}, log: {} };
     f.log = f.log || {};
-    h += '<div class="card form" id="tform"><h3>' + (f.id ? "编辑目标：" + esc(f.name) : "添加检查目标") + '</h3><div class="g2">' + inp("f-name", f.name, "例如 ca-studio 生产", "显示名称") + inp("f-service", f.service, "和 SkyWalking / Nacos 里的服务名一致", "服务名") + "</div>" +
+    h += '<details class="manual"' + (f.id || S.form ? " open" : "") + '><summary class="hint">手动添加 / 编辑检查目标（一般不用：左上角服务列表已经同步了 SkyWalking、SLS、代码仓库里的服务，选一个就自动建立）</summary><div class="card form" id="tform"><h3>' + (f.id ? "编辑目标：" + esc(f.name) : "添加检查目标") + '</h3><div class="g2">' + inp("f-name", f.name, "例如 ca-studio 生产", "显示名称") + inp("f-service", f.service, "和 SkyWalking / Nacos 里的服务名一致", "服务名") + "</div>" +
       '<div class="sec"><h3>① 服务健康端点 / Actuator <span class="hint">可用性、JVM、连接池、线程、磁盘</span></h3><div class="g2">' + inp("f-http-url", f.http.url, "http://10.0.0.1:8080", "服务地址") + inp("f-http-hp", f.http.healthPath, "/actuator/health", "健康路径") + inp("f-http-mp", f.http.metricsPath, "/actuator/metrics", "指标路径") + '</div><div class="g2">' + inp("f-http-user", f.http.user, "没有鉴权就留空", "账号") + pwf("f-http-pw", f.http.hasPassword, "密码", "") + "</div>" + testRow("http") + "</div>" +
       '<div class="sec"><h3>② SkyWalking <span class="hint">成功率、响应时间、慢端点、慢 SQL、N+1、下游</span></h3><div class="g2">' + inp("f-sw-url", f.sw.url, "https://skywalking.example.com", "地址（网页根地址，粘贴仪表盘地址也行）") + inp("f-sw-service", f.sw.service, "不填用上面的服务名", "SkyWalking 里的服务名") + '</div><div class="g2">' + inp("f-sw-user", f.sw.user, "网关 Basic 账号", "账号") + pwf("f-sw-pw", f.sw.hasPassword, "密码", "") + pwf("f-sw-token", f.sw.hasToken, "令牌（有就填，优先于账号）", "") + "</div>" + testRow("sw") + "</div>" +
       '<div class="sec"><h3>③ Nacos <span class="hint">实例健康、上下线、配置风险（1.x / 2.x）</span></h3><div class="g2">' + inp("f-nacos-url", f.nacos.url, "http://10.0.0.5:8848", "地址") + inp("f-nacos-service", f.nacos.service, "不填用上面的服务名", "Nacos 里的服务名") + '</div><div class="g2">' + inp("f-nacos-ns", f.nacos.namespace, "留空 = public", "命名空间（ID 或名称）") + inp("f-nacos-group", f.nacos.group, "DEFAULT_GROUP", "分组") + inp("f-nacos-ids", f.nacos.dataIds, "app.yml, db.properties（逗号分隔）", "要检查的配置 Data ID") + '</div><div class="g2">' + inp("f-nacos-user", f.nacos.user, "", "账号") + pwf("f-nacos-pw", f.nacos.hasPassword, "密码", "") + "</div>" + testRow("nacos") + "</div>" +
       '<div class="sec"><h3>④ 代码目录 <span class="hint">只读扫描，给出文件和行号；不改不传</span></h3><div class="g2">' + inp("f-code-dir", f.code.dir, "E:\\IDEA\\ca-studio", "项目目录") + '<label class="fld chk"><input type="checkbox" id="f-code-tests"' + (f.code.includeTests ? " checked" : "") + " />也扫描测试代码</label></div>" + testRow("code") + "</div>" +
       '<div class="sec"><h3>⑤ 日志（SLS） <span class="hint">最近 ERROR 日志的异常堆栈：按异常类型聚合、定位到代码行；Endpoint 和 AccessKey 留空用公共设置，Project / Logstore / 查询填了就只对这个服务生效</span></h3>' + logFields("f-log", f.log, false) + testRow("log") + "</div>" +
-      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '<span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div>';
+      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '<span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div></details>';
     return h;
   }
   const gv = id => { const e = $(id); return e ? e.value.trim() : ""; };
@@ -493,7 +513,7 @@
     if (ev.target.id === "rsel") { S.viewAt = ev.target.value === String((S.runs[0] || {}).at) ? null : ev.target.value; await loadHtml(); render(); }
   });
   $("svcbtn").addEventListener("click", () => (S.pop ? closePop() : openPop()));
-  $("svcref").addEventListener("click", async () => { await loadServices(true); renderSwitcher(); toast("已重新读取代码仓库"); });
+  $("svcref").addEventListener("click", async () => { await loadServices(true); renderSwitcher(); loadRemote(true).then(() => toast("已重新同步：代码仓库 + SkyWalking / SLS")); });
   $("svcq").addEventListener("input", e => { S.pq = e.target.value; S.hl = 0; renderSwitcher(); });
   $("svcq").addEventListener("keydown", e => {
     const n = popItems().all.length;

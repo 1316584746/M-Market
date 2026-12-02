@@ -233,6 +233,82 @@ function adoptService(p) {
   cfg.set({ targets: [...ts, t] });
   return { target: publicTarget(t), created: true };
 }
+// ───────── 同步：SkyWalking / SLS 里的服务 ─────────
+// 左上角的服务列表除了代码仓库，还会把 SkyWalking 里已上报的服务、SLS 默认 Project 下的 Logstore 列出来，选一个就自动建立检查目标。
+let remoteCache = { at: 0, key: "", data: null };
+
+/** SkyWalking 里已上报的真实服务（虚拟的数据库 / MQ 不算） */
+async function swServiceNames(sw) {
+  const u = checkUrl(sw.url, "SkyWalking 地址");
+  const base = u.origin + u.pathname.replace(/\/$/, "").replace(/\/(dashboard|graphql)(\/.*)?$/i, "");
+  const headers = { "content-type": "application/json" };
+  if (sw.token) headers.authorization = "Bearer " + sw.token;
+  else if (sw.user) headers.authorization = "Basic " + Buffer.from(sw.user + ":" + sw.password).toString("base64");
+  const ask = query => request(base + "/graphql", { method: "POST", headers, body: JSON.stringify({ query }), timeout: 15000 });
+  let r = await ask("{ listServices { name normal layers } }");
+  if (!(r.json && r.json.data && Array.isArray(r.json.data.listServices))) r = await ask('{ listServices(layer: "GENERAL") { name normal layers } }'); // 老版本要带 layer
+  if (r.error && r.status == null) throw new Error(r.error);
+  if (r.status === 401 || r.status === 403) throw new Error("SkyWalking 需要登录或账号密码不对（" + r.status + "）");
+  const list = r.json && r.json.data && r.json.data.listServices;
+  if (!Array.isArray(list)) throw new Error("SkyWalking 没有返回服务列表（HTTP " + r.status + "）");
+  return list.filter(s => s && s.name && s.normal !== false).map(s => String(s.name));
+}
+
+async function remoteServices(p) {
+  const e = effective(normTarget({ name: "x", service: "x" }, null));
+  const l = e.log || {};
+  const logOn = !!(l.endpoint && l.accessKeyId && l.accessKeySecret && l.project && !/\{service\}/.test(l.project));
+  const key = JSON.stringify([e.sw.url, e.sw.user, logOn && [l.endpoint, l.project]]);
+  const mark = data => ({ ...data, items: data.items.map(i => ({ ...i, targetId: (allTargets().find(t => t.service === i.service || t.name === i.service) || {}).id || "" })) });
+  if (!(p && p.refresh) && remoteCache.data && remoteCache.key === key && Date.now() - remoteCache.at < 5 * 60 * 1000) return mark(remoteCache.data);
+  const by = new Map();
+  const errors = [];
+  const add = (name, from) => {
+    const k = name.toLowerCase();
+    if (!by.has(k)) by.set(k, { service: name, from: [] });
+    if (!by.get(k).from.includes(from)) by.get(k).from.push(from);
+  };
+  const sources = { sw: !!e.sw.url, log: logOn };
+  await Promise.all([
+    (async () => {
+      if (!e.sw.url) return;
+      try {
+        for (const n of await swServiceNames(e.sw)) add(n, "sw");
+      } catch (err) {
+        errors.push({ src: "sw", message: scrubText(err.message, e) });
+      }
+    })(),
+    (async () => {
+      if (!logOn) return;
+      try {
+        for (const n of (await slsList(l, l.project)).logstores) add(n, "log");
+      } catch (err) {
+        errors.push({ src: "log", message: scrubText(err.message, e) });
+      }
+    })(),
+  ]);
+  const data = { items: [...by.values()].sort((a, b) => (a.service.toLowerCase() < b.service.toLowerCase() ? -1 : 1)).slice(0, 300), errors, sources };
+  if (!errors.length) remoteCache = { at: Date.now(), key, data };
+  return mark(data);
+}
+/** 选了一个 SkyWalking / SLS 里的服务：建一个检查目标（SkyWalking / Nacos / 日志用公共设置；代码仓库里有同名服务就带上代码目录） */
+function adoptRemote(p) {
+  const name = str(p.service, 200);
+  if (!name || /[\u0000-\u001f"\\]/.test(name)) throw new Error("服务名不合法");
+  const ts = allTargets();
+  const hit = ts.find(t => t.service === name || t.name === name);
+  if (hit) return { target: publicTarget(hit), created: false };
+  if (ts.length >= MAX_TARGETS) throw new Error("检查目标最多 " + MAX_TARGETS + " 个，先删掉不用的");
+  let repo = null;
+  try {
+    repo = listRepoServices(false).items.find(i => i.service.toLowerCase() === name.toLowerCase()) || null;
+  } catch {}
+  const t = normTarget({ name, service: name, code: repo ? { dir: repo.dir } : {} }, null);
+  if (repo) t.repo = repo.repo;
+  t.auto = true;
+  cfg.set({ targets: [...ts, t] });
+  return { target: publicTarget(t), created: true };
+}
 function configured(t) {
   const l = t.log || {};
   return { http: !!t.http.url, sw: !!t.sw.url, nacos: !!t.nacos.url, code: !!t.code.dir, log: !!(l.endpoint && l.project && l.logstore && l.accessKeyId && l.accessKeySecret) };
@@ -620,6 +696,8 @@ serve({
     "sh/runs": async p => runsOf(p || {}),
     "sh/services": async p => repoServices(p || {}),
     "sh/adopt": async p => adoptService(p || {}),
+    "sh/remote": async p => remoteServices(p || {}),
+    "sh/adoptRemote": async p => adoptRemote(p || {}),
     "sh/defaults": async () => publicDefaults(),
     "sh/saveDefaults": async p => saveDefaults(p || {}),
     "sh/dims": async () => ({ dims: DIMS }),
