@@ -249,6 +249,7 @@
     if (d.sw.url || (useIns && ins.sw)) want.push("sw");
     if (d.nacos.url || (useIns && ins.nacos)) want.push("nacos");
     if (l.endpoint && l.hasAccessKeySecret && l.accessKeyId && fixed(l.project) && fixed(l.logstore)) want.push("log");
+    if (l.endpoint && l.accessKeyId && l.hasAccessKeySecret) linkLogs("d-log", false, false);
     for (const w of want) {
       const out = $("dtr-" + w);
       if (!out) continue;
@@ -392,7 +393,8 @@
   const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const inp = (id, v, ph, label, extra) => '<label class="fld">' + esc(label) + '<input class="dbx-input" id="' + id + '" value="' + esc(v || "") + '" placeholder="' + esc(ph || "") + '" ' + (extra || "") + " autocomplete=\"off\" /></label>";
   const pwf = (id, has, label, ph) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" type="password" placeholder="' + esc(has ? "已保存；不改就留空" : ph || "") + '" autocomplete="new-password" /><button type="button" class="eye" data-act="eye" data-for="' + id + '" title="显示 / 隐藏" aria-label="显示 / 隐藏">' + EYE + "</button></span>" + (has ? '<span><button type="button" class="lnk bad" data-act="clearpw" data-for="' + id + '">清除已保存的</button></span>' : "") + "</label>";
-  const logFields = (p, v, isDef) => '<div class="g2">' + inp(p + "-endpoint", v.endpoint, "us-west-1.log.aliyuncs.com", "Endpoint（不含 Project）") + inp(p + "-project", v.project, isDef ? "my-project，或 {service}" : "留空 = 用公共设置；可写 {service}", "Project", 'list="' + p + '-pl"') + inp(p + "-logstore", v.logstore, isDef ? "app-log，或 {service}" : "留空 = 用公共设置；可写 {service}", "Logstore", 'list="' + p + '-sl"') + '</div><datalist id="' + p + '-pl"></datalist><datalist id="' + p + '-sl"></datalist><div class="g2">' + inp(p + "-ak", v.accessKeyId, "LTAI…", "AccessKey ID") + pwf(p + "-sk", v.hasAccessKeySecret, "AccessKey Secret", "") + inp(p + "-query", v.query, "ERROR（可写 {service}，例如 level: ERROR and service: {service}）", "查询语句") + '</div><div class="g2">' + inp(p + "-win", v.windowMin, "60", "时间范围（分钟，默认 60）") + inp(p + "-max", v.maxLines, "200", "最多读取行数（默认 200）") + inp(p + "-sec", v.budgetSec, "75", "读日志总时限（秒，默认 75）") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="loglist" data-p="' + p + '">获取 Project / Logstore 列表</button><span class="tres" id="' + p + '-lres"></span><span class="hint">Project 和 Logstore 里写 {service} 会换成各服务的服务名，一份公共设置就能覆盖所有服务；查网络慢、日志大的地区可以调小行数、调大时限。</span></div>';
+  const combo = (id, v, ph, label, kind) => '<label class="fld">' + esc(label) + '<span class="pw"><input class="dbx-input" id="' + id + '" value="' + esc(v || "") + '" placeholder="' + esc(ph || "") + '" autocomplete="off" /><button type="button" class="eye" data-act="combo" data-for="' + id + '" data-kind="' + kind + '" title="从账号里选" aria-label="从账号里选">▾</button></span></label>';
+  const logFields = (p, v, isDef) => '<div class="g2">' + inp(p + "-endpoint", v.endpoint, "us-west-1.log.aliyuncs.com", "Endpoint（不含 Project）") + combo(p + "-project", v.project, isDef ? "my-project，或 {service}" : "留空 = 用公共设置；可写 {service}", "Project", "project") + combo(p + "-logstore", v.logstore, isDef ? "app-log，或 {service}" : "留空 = 用公共设置；可写 {service}", "Logstore", "logstore") + '</div><div class="g2">' + inp(p + "-ak", v.accessKeyId, "LTAI…", "AccessKey ID") + pwf(p + "-sk", v.hasAccessKeySecret, "AccessKey Secret", "") + inp(p + "-query", v.query, "ERROR（可写 {service}，例如 level: ERROR and service: {service}）", "查询语句") + '</div><div class="g2">' + inp(p + "-win", v.windowMin, "60", "时间范围（分钟，默认 60）") + inp(p + "-max", v.maxLines, "200", "最多读取行数（默认 200）") + inp(p + "-sec", v.budgetSec, "75", "读日志总时限（秒，默认 75）") + '</div><div class="row"><span class="tres" id="' + p + '-lres"></span></div>';
   const testRow = which => '<div class="row"><button type="button" class="dbx-btn" data-act="test" data-w="' + which + '">测试连接</button><span class="tres" id="tr-' + which + '"></span></div>';
   function defaultsCard() {
     const d = S.defaults || { sw: {}, nacos: {}, log: {}, reportDir: "", defaultReportDir: "" };
@@ -409,20 +411,19 @@
     const naUser = d.nacos.user || (bfNa ? bfNa.user : "");
     const naNs = d.nacos.namespace || (bfNa ? bfNa.namespace : "");
     const readPw = (bf, has) => (bf && has ? "已读取插件里保存的密码（不显示）" : "");
-    // 读到了就已经直接填在下面的输入框里，不用再单独说一遍；没读到才提示一句
-    const line = (name, c) => (c ? "" : '<div class="inst">还没有在「' + name + '」插件里连接过，需要的话在下面填。</div>');
-    return '<div class="card form" id="dform"><h3>公共设置 <span class="hint">所有服务共用：服务自己没填 SkyWalking / Nacos 时先用这里的，再用已装插件里的连接（服务名仍用各自的）</span></h3>' +
-      line("SkyWalking", ins.sw) + line("Nacos", ins.nacos) +
-      '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接（只读它们的连接设置，不复制，密码不会显示）</label>" +
+    return '<div class="card form" id="dform"><h3>公共设置</h3>' +
+      '<label class="fld chk"><input type="checkbox" id="d-inst"' + (d.useInstalled !== false ? " checked" : "") + " />自动使用已装的 SkyWalking / Nacos 插件里保存的连接</label>" +
       '<div class="sec"><h3>SkyWalking</h3><div class="g2">' + inp("d-sw-url", swUrl, "https://skywalking.example.com", "地址（网页根地址）", instAttr(bfSw, bfSw && bfSw.url)) + inp("d-sw-user", swUser, "网关 Basic 账号", "账号", instAttr(bfSw, bfSw && bfSw.user)) + '</div><div class="g2">' + pwf("d-sw-pw", d.sw.hasPassword, "密码", readPw(bfSw, bfSw && bfSw.hasPassword)) + pwf("d-sw-token", d.sw.hasToken, "令牌（有就填，优先于账号）", readPw(bfSw, bfSw && bfSw.hasToken)) + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="sw">测试连接</button><span class="tres" id="dtr-sw"></span></div></div>' +
       '<div class="sec"><h3>Nacos</h3><div class="g2">' + inp("d-nacos-url", naUrl, "http://10.0.0.5:8848", "地址", instAttr(bfNa, bfNa && bfNa.url)) + inp("d-nacos-ns", naNs, "留空 = public", "命名空间（ID 或名称）", instAttr(bfNa, bfNa && bfNa.namespace)) + inp("d-nacos-group", d.nacos.group, "DEFAULT_GROUP", "分组") + '</div><div class="g2">' + inp("d-nacos-user", naUser, "", "账号", instAttr(bfNa, bfNa && bfNa.user)) + pwf("d-nacos-pw", d.nacos.hasPassword, "密码", readPw(bfNa, bfNa && bfNa.hasPassword)) + inp("d-nacos-ids", d.nacos.dataIds, "app.yml（逗号分隔；不填就按服务名找）", "要检查的配置 Data ID") + '</div><div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="nacos">测试连接</button><span class="tres" id="dtr-nacos"></span></div></div>' +
-      '<div class="sec"><h3>日志（阿里云 SLS） <span class="hint">读最近一段时间（默认 60 分钟，下面「时间范围」可改）的 ERROR 日志做异常堆栈分析；只读，AccessKey 只存本机、报告里不出现；建议用只有读日志权限的子账号</span></h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
-      '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div><div class="hint">每次检查都会在这里写一份 HTML 和一份 Markdown 报告，文件名是「服务名-日期时间」。</div></div>' +
-      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="tres" id="dsave-st"></span><span class="hint">填完离开输入框就会自动保存，下次不用再填；账号密码只保存在本机，不会出现在报告里。</span></div></div>';
+      '<div class="sec"><h3>日志（阿里云 SLS）</h3>' + logFields("d-log", d.log, true) + '<div class="row"><button type="button" class="dbx-btn" data-act="dtest" data-w="log">测试连接</button><span class="tres" id="dtr-log"></span></div></div>' +
+      '<div class="sec"><h3>检查报告保存目录</h3><div class="g2">' + inp("d-rdir", d.reportDir, d.defaultReportDir, "留空 = 插件数据目录里的 exports 文件夹") + '</div></div>' +
+      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="dsave">保存公共设置</button><span class="tres" id="dsave-st"></span></div></div>';
   }
   /** 公共设置：改完离开输入框（或勾选 / 选列表项）就自动保存，不用每次重新填。不重画页面，免得打断正在填的下一个框 */
   let autoTimer = null;
-  function autoSaveDefaults() {
+  let autoAfter = null;
+  function autoSaveDefaults(after) {
+    if (after) autoAfter = after;
     clearTimeout(autoTimer);
     autoTimer = setTimeout(async () => {
       const st = $("dsave-st");
@@ -443,11 +444,72 @@
         }
         const st2 = $("dsave-st");
         if (st2) { st2.className = "tres ok"; st2.textContent = "✓ 已自动保存"; }
+        const fn = autoAfter; autoAfter = null;
+        if (fn) fn();
       } catch (e) {
         const st2 = $("dsave-st");
         if (st2) { st2.className = "tres bad"; st2.textContent = "✗ 没保存：" + ((e && e.message) || e); }
       }
     }, 250);
+  }
+  /**
+   * Project / Logstore 联动：填好 Endpoint 和 AccessKey 就自动读出账号下的 Project；
+   * 选了 Project 就读出它的 Logstore，Logstore 只剩一个自动填上，原来的不在新 Project 里就清掉。
+   */
+  const LL = {};
+  async function linkLogs(p, force, projectChanged) {
+    const isDef = p === "d-log";
+    if (!$(p + "-project")) return;
+    const st = (LL[p] = LL[p] || {});
+    if (st.busy) { st.again = { force: force, projectChanged: projectChanged }; return; }
+    const ep = gv(p + "-endpoint"), ak = gv(p + "-ak"), sk = gv(p + "-sk");
+    const hasSk = !!sk || !!(isDef && S.defaults && S.defaults.log && S.defaults.log.hasAccessKeySecret);
+    const out = $(p + "-lres");
+    if (isDef && !(ep && ak && hasSk)) return;
+    const key = ep + "|" + ak + "|" + sk.length;
+    const body = project => ({ target: isDef ? readDefaults() : readForm(), useDefaults: isDef, project: project });
+    st.busy = true;
+    let changed = false;
+    try {
+      if (force || st.key !== key || !st.projects) {
+        if (out) { out.className = "tres"; out.textContent = "读取 Project…"; }
+        const r = await call("sh/logList", body(""), 90000);
+        st.key = key; st.projects = r.projects || []; st.stores = [];
+        if (out) { out.className = "tres ok"; out.textContent = "✓ 账号下有 " + st.projects.length + " 个 Project"; }
+      }
+      const project = gv(p + "-project");
+      if (project && !/\{service\}/.test(project)) {
+        if (out) { out.className = "tres"; out.textContent = "读取 " + project + " 的 Logstore…"; }
+        const r2 = await call("sh/logList", body(project), 90000);
+        st.stores = r2.logstores || [];
+        const ls = $(p + "-logstore");
+        const cur = ls ? ls.value.trim() : "";
+        if (ls && !cur && st.stores.length === 1) { ls.value = st.stores[0]; changed = true; }
+        else if (ls && cur && !/\{service\}/.test(cur) && !st.stores.includes(cur) && projectChanged) { ls.value = ""; changed = true; }
+        if (out) { out.className = "tres ok"; out.textContent = "✓ " + project + " 下有 " + st.stores.length + " 个 Logstore"; }
+      } else st.stores = [];
+    } catch (e) {
+      if (out) { out.className = "tres bad"; out.textContent = "✗ " + ((e && e.message) || e); }
+    }
+    st.busy = false;
+    if (changed && isDef) autoSaveDefaults();
+    if ($("cpop")) { const b = $("cpop").parentNode.querySelector("[data-act=combo]"); if (b) openCombo(b); }
+    const again = st.again; st.again = null;
+    if (again) linkLogs(p, again.force, again.projectChanged);
+  }
+  function closeCombo() { const c = $("cpop"); if (c) c.remove(); }
+  function openCombo(b) {
+    closeCombo();
+    const id = b.getAttribute("data-for"), kind = b.getAttribute("data-kind");
+    const p = id.replace(/-(project|logstore)$/, "");
+    const st = LL[p] || {};
+    const items = kind === "project" ? (st.projects || []).map(x => ({ v: x.name, d: x.description })) : (st.stores || []).map(x => ({ v: x, d: "" }));
+    const pop = document.createElement("div");
+    pop.id = "cpop"; pop.className = "cpop";
+    const one = it => '<button type="button" class="ci" data-act="cpick" data-for="' + esc(id) + '" data-v="' + esc(it.v) + '"><b>' + esc(it.v) + "</b>" + (it.d ? ' <span class="hint">' + esc(it.d) + "</span>" : "") + "</button>";
+    pop.innerHTML = one({ v: "{service}", d: "按各服务的服务名" }) + (items.length ? items.map(one).join("") : '<div class="hint" style="padding:6px 8px">' + (st.busy ? "读取中…" : kind === "logstore" && !gv(p + "-project") ? "先选 Project" : "还没读到列表：先填好 Endpoint 和 AccessKey") + "</div>");
+    b.parentNode.appendChild(pop);
+    if (!items.length && !st.busy) linkLogs(p, true, false);
   }
   function readDefaults() {
     // 回填自已装插件的值，没改就不当成自己填的（勾着「自动使用已装插件」时）；取消勾选后按自己填的保存
@@ -464,15 +526,16 @@
   function viewTargets() {
     const tag = t => (t.repo ? '<span class="tagx" title="来自代码仓库">仓库 ' + esc(t.repo) + "</span>" : "") + (t.inherits && t.inherits.sw ? '<span class="tagx inh">SkyWalking 用' + (t.connFrom && t.connFrom.sw === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.nacos ? '<span class="tagx inh">Nacos 用' + (t.connFrom && t.connFrom.nacos === "plugin" ? "已装插件的连接" : "公共设置") + "</span>" : "") + (t.inherits && t.inherits.log ? '<span class="tagx inh">日志用公共设置</span>' : "");
     let h = defaultsCard() + '<h3 style="margin:14px 0 8px">检查目标（' + S.targets.length + '）</h3><div class="tg-list">' + (S.targets.length ? S.targets.map(t => '<div class="card tg"><span class="nm">' + esc(t.name) + '</span><span class="hint">' + esc(t.service) + "</span>" + tag(t) + '<span class="sp"></span><span class="hint">' + esc(srcNames(t.sources)) + '</span><button type="button" class="lnk" data-act="edit" data-id="' + esc(t.id) + '">编辑</button><button type="button" class="lnk bad" data-act="del" data-id="' + esc(t.id) + '">删除</button></div>').join("") : '<div class="empty"><b>还没有检查目标</b>左上角的服务列表会同步代码仓库、SkyWalking、SLS 里的服务，选一个就自动建立。</div>') + "</div>";
-    const f = S.form || { name: "", service: "", http: {}, sw: {}, nacos: {}, code: {}, log: {} };
+    if (!S.form) return h;
+    const f = S.form;
     f.log = f.log || {};
-    h += '<details class="manual"' + (f.id || S.form ? " open" : "") + '><summary class="hint">手动添加 / 编辑检查目标（一般不用：左上角服务列表已经同步了 SkyWalking、SLS、代码仓库里的服务，选一个就自动建立）</summary><div class="card form" id="tform"><h3>' + (f.id ? "编辑目标：" + esc(f.name) : "添加检查目标") + '</h3><div class="g2">' + inp("f-name", f.name, "例如 ca-studio 生产", "显示名称") + inp("f-service", f.service, "和 SkyWalking / Nacos 里的服务名一致", "服务名") + "</div>" +
+    h += '<div class="card form" id="tform"><h3>' + (f.id ? "编辑目标：" + esc(f.name) : "添加检查目标") + '</h3><div class="g2">' + inp("f-name", f.name, "例如 ca-studio 生产", "显示名称") + inp("f-service", f.service, "和 SkyWalking / Nacos 里的服务名一致", "服务名") + "</div>" +
       '<div class="sec"><h3>① 服务健康端点 / Actuator <span class="hint">可用性、JVM、连接池、线程、磁盘</span></h3><div class="g2">' + inp("f-http-url", f.http.url, "http://10.0.0.1:8080", "服务地址") + inp("f-http-hp", f.http.healthPath, "/actuator/health", "健康路径") + inp("f-http-mp", f.http.metricsPath, "/actuator/metrics", "指标路径") + '</div><div class="g2">' + inp("f-http-user", f.http.user, "没有鉴权就留空", "账号") + pwf("f-http-pw", f.http.hasPassword, "密码", "") + "</div>" + testRow("http") + "</div>" +
       '<div class="sec"><h3>② SkyWalking <span class="hint">成功率、响应时间、慢端点、慢 SQL、N+1、下游</span></h3><div class="g2">' + inp("f-sw-url", f.sw.url, "https://skywalking.example.com", "地址（网页根地址，粘贴仪表盘地址也行）") + inp("f-sw-service", f.sw.service, "不填用上面的服务名", "SkyWalking 里的服务名") + '</div><div class="g2">' + inp("f-sw-user", f.sw.user, "网关 Basic 账号", "账号") + pwf("f-sw-pw", f.sw.hasPassword, "密码", "") + pwf("f-sw-token", f.sw.hasToken, "令牌（有就填，优先于账号）", "") + "</div>" + testRow("sw") + "</div>" +
       '<div class="sec"><h3>③ Nacos <span class="hint">实例健康、上下线、配置风险（1.x / 2.x）</span></h3><div class="g2">' + inp("f-nacos-url", f.nacos.url, "http://10.0.0.5:8848", "地址") + inp("f-nacos-service", f.nacos.service, "不填用上面的服务名", "Nacos 里的服务名") + '</div><div class="g2">' + inp("f-nacos-ns", f.nacos.namespace, "留空 = public", "命名空间（ID 或名称）") + inp("f-nacos-group", f.nacos.group, "DEFAULT_GROUP", "分组") + inp("f-nacos-ids", f.nacos.dataIds, "app.yml, db.properties（逗号分隔）", "要检查的配置 Data ID") + '</div><div class="g2">' + inp("f-nacos-user", f.nacos.user, "", "账号") + pwf("f-nacos-pw", f.nacos.hasPassword, "密码", "") + "</div>" + testRow("nacos") + "</div>" +
       '<div class="sec"><h3>④ 代码目录 <span class="hint">只读扫描，给出文件和行号；不改不传</span></h3><div class="g2">' + inp("f-code-dir", f.code.dir, "E:\\IDEA\\ca-studio", "项目目录") + '<label class="fld chk"><input type="checkbox" id="f-code-tests"' + (f.code.includeTests ? " checked" : "") + " />也扫描测试代码</label></div>" + testRow("code") + "</div>" +
-      '<div class="sec"><h3>⑤ 日志（SLS） <span class="hint">最近 ERROR 日志的异常堆栈：按异常类型聚合、定位到代码行；Endpoint 和 AccessKey 留空用公共设置，Project / Logstore / 查询填了就只对这个服务生效</span></h3>' + logFields("f-log", f.log, false) + testRow("log") + "</div>" +
-      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '<span class="hint">账号密码只保存在本机，不会出现在报告里。</span></div></div></details>';
+      '<div class="sec"><h3>⑤ 日志（SLS）</h3>' + logFields("f-log", f.log, false) + testRow("log") + "</div>" +
+      '<div class="row"><button type="button" class="dbx-btn dbx-btn--primary" data-act="save">保存</button>' + (f.id || S.form ? '<button type="button" class="dbx-btn" data-act="cancel">取消</button>' : "") + '</div></div>';
     return h;
   }
   const gv = id => { const e = $(id); return e ? e.value.trim() : ""; };
@@ -504,6 +567,7 @@
     const pit = ev.target.closest(".pit");
     if (pit) return choose(pit.dataset.kind, pit.dataset.id);
     if (!ev.target.closest("#svc")) closePop();
+    if ($("cpop") && !(b && b.dataset.act === "combo")) closeCombo();
     if (!b) return;
     const act = b.dataset.act;
     if (act === "goto") { S.tab = "find"; S.f = { dim: "", sev: "", kind: "", q: "" }; S.open.add(b.dataset.id); render(); const e = $("fd-" + b.dataset.id); if (e) e.scrollIntoView({ block: "start" }); }
@@ -549,20 +613,13 @@
       } catch (e) { out.className = "tres bad"; out.textContent = "✗ " + (e.message || e); }
       b.disabled = false;
     }
-    else if (act === "loglist") {
-      const p = b.dataset.p; const isDef = p === "d-log"; const out = $(p + "-lres");
-      out.className = "tres"; out.textContent = "获取中…"; b.disabled = true;
-      try {
-        const project = gv(p + "-project");
-        const r = await call("sh/logList", { target: isDef ? readDefaults() : readForm(), useDefaults: isDef, project: /\{service\}/.test(project) ? "" : project }, 90000);
-        const opt = v => '<option value="' + esc(v) + '"></option>';
-        const sl = $(p + "-sl"); const pl = $(p + "-pl");
-        if (r.projects.length && pl) pl.innerHTML = r.projects.map(x => opt(x.name)).join("");
-        if (r.logstores.length && sl) sl.innerHTML = r.logstores.map(opt).join("");
-        out.className = "tres ok";
-        out.textContent = r.project ? "✓ " + r.project + " 下有 " + r.logstores.length + " 个 Logstore，点 Logstore 输入框选择" : "✓ 能看到 " + r.projects.length + " 个 Project，点 Project 输入框选择；选好后再点一次可列出它的 Logstore";
-      } catch (e) { out.className = "tres bad"; out.textContent = "✗ " + (e.message || e); }
-      b.disabled = false;
+    else if (act === "combo") {
+      const had = $("cpop") && $("cpop").parentNode === b.parentNode;
+      if (had) closeCombo(); else openCombo(b);
+    }
+    else if (act === "cpick") {
+      const inp2 = $(b.dataset.for);
+      if (inp2) { inp2.value = b.dataset.v; inp2.dispatchEvent(new Event("change", { bubbles: true })); }
     }
     else if (act === "dsave") {
       b.disabled = true;
@@ -582,7 +639,9 @@
     else if (act === "rlatest") { S.viewAt = null; await loadHtml(); render(); }
   });
   document.addEventListener("change", async ev => {
-    if (ev.target.closest && ev.target.closest("#dform") && S.tab === "targets") { autoSaveDefaults(); return; }
+    const lm = /^(d|f)-log-(endpoint|ak|sk|project|logstore)$/.exec(ev.target.id || "");
+    if (ev.target.closest && ev.target.closest("#dform") && S.tab === "targets") { autoSaveDefaults(lm && lm[2] !== "logstore" ? () => linkLogs("d-log", false, lm[2] === "project") : null); return; }
+    if (lm && lm[1] === "f" && lm[2] !== "logstore") { linkLogs("f-log", false, lm[2] === "project"); return; }
     if (ev.target.id === "rsel") { S.viewAt = ev.target.value === String((S.runs[0] || {}).at) ? null : ev.target.value; await loadHtml(); render(); }
   });
   $("svcbtn").addEventListener("click", () => (S.pop ? closePop() : openPop()));
