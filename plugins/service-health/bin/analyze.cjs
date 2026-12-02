@@ -120,7 +120,7 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
   } else if (!nacos.serviceFound) {
     check("availability", "服务已在 Nacos 注册", "bad", "没有找到服务 " + nacos.service + "（分组 " + nacos.group + "）");
     add({
-      id: "avail-not-registered", dim: "availability", sev: "critical", source: "nacos", title: "Nacos 里找不到这个服务（" + nacos.service + "）",
+      id: "avail-not-registered", dim: "availability", sev: nacos.configCount ? "warn" : "critical", source: "nacos", title: nacos.configCount ? "Nacos 注册中心里没看到这个服务（" + nacos.service + "），但配置中心里有它的配置，待确认" : "Nacos 里找不到这个服务（" + nacos.service + "）",
       where: [{ type: "metric", label: "Nacos 命名空间 " + (nacos.ns || "public") + " / 分组 " + nacos.group }],
       evidence: nacosMissEvidence(nacos),
       why: "注册中心（服务管理 → 服务列表）里没有这个服务的实例。注意：配置管理里有 " + nacos.service + " 的配置，不代表服务注册了——两边是分开的。可能是没启动、注册失败、命名空间 / 分组填错，或注册的服务名和这里填的不一致。",

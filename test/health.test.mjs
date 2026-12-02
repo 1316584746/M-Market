@@ -569,6 +569,18 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.ok(!JSON.stringify(part).includes("wrong-secret-xyz") && !JSON.stringify(part).includes(SK));
   });
 
+  it("注册中心里没看到服务：配置中心里有它的配置时只算「待确认」，不标严重", async () => {
+    const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
+    const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "ok", note: "" }, code: { state: "skip", note: "" }, log: { state: "skip", note: "" } };
+    const nacos = n => ({ base: "x", version: "2", ns: "test", group: "DEFAULT_GROUP", service: "ca-studio", serviceFound: false, instances: [], nodes: [], configs: [], configHits: [], notes: [], probe: { status: 500, reason: "not found", total: 2, similar: [], names: ["a [G]", "b [G]"] }, scanned: [], ...n });
+    const run = n => analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos: nacos(n), code: null, logs: null, src }).findings.find(x => x.id === "avail-not-registered");
+    const a = run({ configCount: 2 });
+    assert.equal(a.sev, "warn");
+    assert.match(a.title, /待确认/);
+    assert.match(a.evidence.join("\n"), /这个命名空间里注册的服务有：a \[G\]、b \[G\]/);
+    const b = run({ configCount: 0 });
+    assert.equal(b.sev, "critical");
+  });
   it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };
