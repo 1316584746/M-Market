@@ -467,20 +467,25 @@
     const out = $(p + "-lres");
     if (isDef && !(ep && ak && hasSk)) return;
     const key = ep + "|" + ak + "|" + sk.length;
-    const body = project => ({ target: isDef ? readDefaults() : readForm(), useDefaults: isDef, project: project });
-    st.busy = true;
+    const body = project => ({ target: isDef ? readDefaults() : readForm(), useDefaults: isDef, project: project, soft: true });
+    st.busy = true; st.tried = true;
     let changed = false;
     try {
       if (force || st.key !== key || !st.projects) {
         if (out) { out.className = "tres"; out.textContent = "读取 Project…"; }
         const r = await call("sh/logList", body(""), 90000);
+        if (r.error) throw new Error(r.error);
         st.key = key; st.projects = r.projects || []; st.stores = [];
         if (out) { out.className = "tres ok"; out.textContent = "✓ 账号下有 " + st.projects.length + " 个 Project"; }
       }
       const project = gv(p + "-project");
-      if (project && !/\{service\}/.test(project)) {
+      if (project && !/\{service\}/.test(project) && st.projects.length && !st.projects.some(x => x.name === project)) {
+        st.stores = [];
+        if (out) { out.className = "tres bad"; out.textContent = "✗ 账号下没有叫「" + project + "」的 Project（Project 是装 Logstore 的上一层，点右边 ▾ 选）"; }
+      } else if (project && !/\{service\}/.test(project)) {
         if (out) { out.className = "tres"; out.textContent = "读取 " + project + " 的 Logstore…"; }
         const r2 = await call("sh/logList", body(project), 90000);
+        if (r2.error) throw new Error(r2.error);
         st.stores = r2.logstores || [];
         const ls = $(p + "-logstore");
         const cur = ls ? ls.value.trim() : "";
@@ -507,9 +512,9 @@
     const pop = document.createElement("div");
     pop.id = "cpop"; pop.className = "cpop";
     const one = it => '<button type="button" class="ci" data-act="cpick" data-for="' + esc(id) + '" data-v="' + esc(it.v) + '"><b>' + esc(it.v) + "</b>" + (it.d ? ' <span class="hint">' + esc(it.d) + "</span>" : "") + "</button>";
-    pop.innerHTML = one({ v: "{service}", d: "按各服务的服务名" }) + (items.length ? items.map(one).join("") : '<div class="hint" style="padding:6px 8px">' + (st.busy ? "读取中…" : kind === "logstore" && !gv(p + "-project") ? "先选 Project" : "还没读到列表：先填好 Endpoint 和 AccessKey") + "</div>");
+    pop.innerHTML = one({ v: "{service}", d: "按各服务的服务名" }) + (items.length ? items.map(one).join("") : '<div class="hint" style="padding:6px 8px">' + (st.busy ? "读取中…" : kind === "logstore" ? (gv(p + "-project") ? "没读到 Logstore：先把 Project 选对（见下方提示）" : "先选 Project") : "没读到 Project：先填好 Endpoint 和 AccessKey（失败原因见下方提示）") + "</div>");
     b.parentNode.appendChild(pop);
-    if (!items.length && !st.busy) linkLogs(p, true, false);
+    if (!items.length && !st.busy && !st.tried) linkLogs(p, true, false);
   }
   function readDefaults() {
     // 回填自已装插件的值，没改就不当成自己填的（勾着「自动使用已装插件」时）；取消勾选后按自己填的保存

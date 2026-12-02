@@ -599,12 +599,16 @@ function formTarget(p) {
 }
 /** 列出账号下能看到的 SLS Project / Logstore，给界面下拉选择用（只读） */
 async function logList(p) {
-  const t = formTarget(p);
   const project = str(p.project, 80).replace(/\{service\}/g, "");
+  let t = null;
   try {
+    t = formTarget(p);
     return await slsList(t.log, project);
   } catch (e) {
-    throw new Error(scrubText(e.message, t));
+    const msg = t ? scrubText(e.message, t) : e.message;
+    // soft：界面自动联动时用，出错当结果返回（不弹红色的「插件后台出错」条）
+    if (p.soft) return { projects: [], logstores: [], project, error: msg };
+    throw new Error(msg);
   }
 }
 
