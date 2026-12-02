@@ -492,6 +492,8 @@ describe("service-health", { concurrency: 1 }, () => {
     const j = await runAndWait(p, target.id);
     const txt = JSON.stringify(j.report);
     assert.match(txt, /服务列表一共有/);
+    assert.match(txt, /这个命名空间里注册的服务有：.*grp-svc/);
+    assert.match(txt, /其它命名空间里也找了：public/);
     assert.match(txt, /不等于服务已注册|不代表服务注册了/);
     assert.ok(!txt.includes(PASS));
   });

@@ -35,6 +35,8 @@ function nacosMissEvidence(n) {
   const p = n.probe || {};
   const out = ["查询：服务名 " + n.service + " / 命名空间 " + (n.ns || "public") + " / 分组 " + n.group + (p.status ? "；Nacos 回复 HTTP " + p.status + (p.reason ? "（" + p.reason + "）" : "") : "")];
   if (p.total != null) out.push("这个命名空间的服务列表一共有 " + p.total + " 个服务" + (p.similar && p.similar.length ? "，名字里含「" + n.service + "」的有：" + p.similar.slice(0, 8).map(x => x.name + " [" + x.group + "] " + x.ips + " 个实例").join("、") : "，没有名字里含「" + n.service + "」的"));
+  if (p.names && p.names.length) out.push("这个命名空间里注册的服务有：" + p.names.join("、"));
+  if (n.scanned && n.scanned.length) out.push("其它命名空间里也找了：" + n.scanned.map(x => x.name + "（" + (x.total != null ? "共 " + x.total + " 个服务" : "服务列表没读到") + (x.similar.length ? "，含「" + n.service + "」的：" + x.similar.join("、") : "，没有含「" + n.service + "」的") + "）").join("；"));
   if (n.elsewhere) out.push("同名服务在命名空间「" + n.elsewhere.name + "」里有 " + n.elsewhere.count + " 个实例：命名空间可能填错了");
   if (n.configCount) out.push("该命名空间里有 " + n.configCount + " 个 " + n.service + " 的配置（配置存在，不等于服务已注册）");
   return out;

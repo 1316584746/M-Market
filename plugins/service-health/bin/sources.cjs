@@ -534,8 +534,10 @@ async function nacosCheck(n, svcName) {
       if (r.status >= 500 || r.status === 404 || !((r.json && (r.json.list || r.json.hosts)) || []).length) {
         // 没找到：到这个命名空间的服务列表里按名字查（所有分组），名字一样但分组不同就换分组再读
         await sf("服务列表", async () => {
-          const all = await get("/v1/ns/catalog/services", { hasIpCount: "true", withInstances: "false", pageNo: 1, pageSize: 1, serviceNameParam: "", groupNameParam: "", namespaceId: nsId }, 12000);
+          const all = await get("/v1/ns/catalog/services", { hasIpCount: "true", withInstances: "false", pageNo: 1, pageSize: 30, serviceNameParam: "", groupNameParam: "", namespaceId: nsId }, 12000);
           if (all.json && Number.isFinite(Number(all.json.count))) probe.total = Number(all.json.count);
+          // 服务不多就把名字全列出来，让人一眼看出注册的是不是另一个名字
+          if (probe.total != null && probe.total <= 30) probe.names = ((all.json && all.json.serviceList) || []).map(x => String(x.name) + " [" + String(x.groupName || "") + "]");
           const part = await get("/v1/ns/catalog/services", { hasIpCount: "true", withInstances: "false", pageNo: 1, pageSize: 30, serviceNameParam: name, groupNameParam: "", namespaceId: nsId }, 12000);
           for (const x of (part.json && part.json.serviceList) || []) probe.similar.push({ name: String(x.name), group: String(x.groupName || ""), ips: Number(x.ipCount) || 0 });
         });
@@ -581,6 +583,7 @@ async function nacosCheck(n, svcName) {
   let cur = await readNs(ns, notes);
   // 配置的命名空间里既没有这个服务的实例、也没有它的配置：很可能服务在别的命名空间（比如填了 public，其实在 test），到其它命名空间里找
   let elsewhere = null;
+  let scanned = [];
   if (!cur.instances.length) {
     const others = await safe("命名空间列表", async () => {
       const r = await get("/v1/console/namespaces");
@@ -589,9 +592,11 @@ async function nacosCheck(n, svcName) {
     }, []);
     let withCfg = null;
     let hit = null;
+    scanned = [];
     for (const o of others) {
       const id = String(o.namespace || "");
       const r = await readNs(id, []);
+      scanned.push({ name: String(o.namespaceShowName || id || "public"), total: r.probe.total, similar: r.probe.similar.slice(0, 5).map(x => x.name + " [" + x.group + "]") });
       if (r.instances.length) { hit = { r, o }; break; }
       if (r.configs.length && !withCfg) withCfg = { r, o };
     }
@@ -608,7 +613,7 @@ async function nacosCheck(n, svcName) {
     }
   }
   const { serviceFound, instances, protectThreshold, configs, configHits, usedGroup, probe } = cur;
-  return { base, version, ns, group: usedGroup || group, service: name, probe, elsewhere, configCount: configs.length, serviceFound, instances, protectThreshold, nodes, configs, configHits, notes };
+  return { base, version, ns, group: usedGroup || group, service: name, probe, elsewhere, scanned, configCount: configs.length, serviceFound, instances, protectThreshold, nodes, configs, configHits, notes };
 }
 
 module.exports = { httpCheck, swCheck, nacosCheck, checkUrl, SrcError, request };
