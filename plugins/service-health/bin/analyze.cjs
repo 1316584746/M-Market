@@ -30,6 +30,15 @@ const median = a => {
 };
 const short = (s, n = 140) => (String(s).length > n ? String(s).slice(0, n) + "…" : String(s));
 
+/** 「Nacos 里找不到服务」的证据：查了什么、Nacos 怎么回的、命名空间里有什么，让人能自己对一遍 */
+function nacosMissEvidence(n) {
+  const p = n.probe || {};
+  const out = ["查询：服务名 " + n.service + " / 命名空间 " + (n.ns || "public") + " / 分组 " + n.group + (p.status ? "；Nacos 回复 HTTP " + p.status + (p.reason ? "（" + p.reason + "）" : "") : "")];
+  if (p.total != null) out.push("这个命名空间的服务列表一共有 " + p.total + " 个服务" + (p.similar && p.similar.length ? "，名字里含「" + n.service + "」的有：" + p.similar.slice(0, 8).map(x => x.name + " [" + x.group + "] " + x.ips + " 个实例").join("、") : "，没有名字里含「" + n.service + "」的"));
+  if (n.elsewhere) out.push("同名服务在命名空间「" + n.elsewhere.name + "」里有 " + n.elsewhere.count + " 个实例：命名空间可能填错了");
+  if (n.configCount) out.push("该命名空间里有 " + n.configCount + " 个 " + n.service + " 的配置（配置存在，不等于服务已注册）");
+  return out;
+}
 function analyze({ target, http, sw, nacos, code, logs, src }) {
   const findings = [];
   const checks = Object.fromEntries(DIMS.map(d => [d.key, []]));
@@ -111,9 +120,9 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
     add({
       id: "avail-not-registered", dim: "availability", sev: "critical", source: "nacos", title: "Nacos 里找不到这个服务（" + nacos.service + "）",
       where: [{ type: "metric", label: "Nacos 命名空间 " + (nacos.ns || "public") + " / 分组 " + nacos.group }],
-      evidence: ["服务名 " + nacos.service + " 在命名空间 " + (nacos.ns || "public") + " 里没有任何实例或服务定义"],
-      why: "服务没注册，其他服务通过注册中心就调不到它。可能是没启动、注册失败、命名空间 / 分组填错，或服务名和这里填的不一致。",
-      steps: ["在目标设置里核对 Nacos 的「服务名 / 命名空间 / 分组」是否和服务的 spring.application.name、spring.cloud.nacos.discovery.namespace/group 一致。", "去服务机器看启动日志里有没有 `nacos registry, ... register finished` 或注册失败的报错。", "检查服务能否访问 Nacos（网络、账号权限）。"],
+      evidence: nacosMissEvidence(nacos),
+      why: "注册中心（服务管理 → 服务列表）里没有这个服务的实例。注意：配置管理里有 " + nacos.service + " 的配置，不代表服务注册了——两边是分开的。可能是没启动、注册失败、命名空间 / 分组填错，或注册的服务名和这里填的不一致。",
+      steps: ["先在 Nacos 控制台打开「服务管理 → 服务列表」，选命名空间 " + (nacos.ns || "public") + "，搜 " + nacos.service + "：如果能搜到，看它的服务名和分组，改到目标设置里；搜不到才是真没注册。", "在目标设置里核对 Nacos 的「服务名 / 命名空间 / 分组」是否和服务的 spring.application.name、spring.cloud.nacos.discovery.namespace/group 一致。", "去服务机器看启动日志里有没有 `nacos registry, ... register finished` 或注册失败的报错。", "检查服务能否访问 Nacos（网络、账号权限）。"],
       benefit: { summary: "注册正常后，其他服务才能发现并调用它。", basis: "定性收益。" },
     });
   } else {
@@ -121,7 +130,7 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
     const healthy = ins.filter(i => i.healthy && i.enabled);
     check("availability", "注册的实例数", ins.length === 0 ? "bad" : ins.length === 1 ? "warn" : "ok", ins.length + " 个实例，" + healthy.length + " 个可用");
     if (ins.length === 0) {
-      add({ id: "avail-no-instance", dim: "availability", sev: "critical", source: "nacos", title: "服务在 Nacos 里没有任何实例", where: [{ type: "metric", label: nacos.service + " [" + nacos.group + "]" }], evidence: ["实例数 0"], why: "没有实例，调用方拿不到地址，请求会直接失败。", steps: ["确认服务进程是否在运行，启动日志里是否注册成功。", "临时实例（ephemeral）靠心跳续约，网络抖动或进程 Full GC 过长会被摘除，检查心跳是否正常。"], benefit: { summary: "实例恢复注册后，调用方可以重新路由。", basis: "定性收益。" } });
+      add({ id: "avail-no-instance", dim: "availability", sev: "critical", source: "nacos", title: "服务在 Nacos 里没有任何实例", where: [{ type: "metric", label: nacos.service + " [" + nacos.group + "]" }], evidence: nacosMissEvidence(nacos), why: "注册中心里没有这个服务的实例，调用方拿不到地址，请求会直接失败。注意：配置管理里有这个服务的配置，不代表服务注册了——两边是分开的。", steps: ["确认服务进程是否在运行，启动日志里是否注册成功。", "临时实例（ephemeral）靠心跳续约，网络抖动或进程 Full GC 过长会被摘除，检查心跳是否正常。"], benefit: { summary: "实例恢复注册后，调用方可以重新路由。", basis: "定性收益。" } });
     } else {
       const unhealthy = ins.filter(i => !i.healthy);
       const disabled = ins.filter(i => !i.enabled);

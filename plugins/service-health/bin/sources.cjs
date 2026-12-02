@@ -524,12 +524,31 @@ async function nacosCheck(n, svcName) {
     let serviceFound = true;
     const instances = [];
     let protectThreshold = null;
+    let usedGroup = group;
+    const probe = { status: 0, reason: "", total: null, similar: [] };
+    const listInstances = async g => get("/v1/ns/catalog/instances", { serviceName: name, groupName: g, namespaceId: nsId, clusterName: "", pageNo: 1, pageSize: 200 });
     await sf("服务实例", async () => {
-      const r = await get("/v1/ns/catalog/instances", { serviceName: name, groupName: group, namespaceId: nsId, clusterName: "", pageNo: 1, pageSize: 200 });
+      let r = await listInstances(group);
+      probe.status = r.status;
+      probe.reason = scrub(String((r.json && (r.json.message || r.json.error)) || (r.text || "")).replace(/\s+/g, " ").slice(0, 120));
+      if (r.status >= 500 || r.status === 404 || !((r.json && (r.json.list || r.json.hosts)) || []).length) {
+        // 没找到：到这个命名空间的服务列表里按名字查（所有分组），名字一样但分组不同就换分组再读
+        await sf("服务列表", async () => {
+          const all = await get("/v1/ns/catalog/services", { hasIpCount: "true", withInstances: "false", pageNo: 1, pageSize: 1, serviceNameParam: "", groupNameParam: "", namespaceId: nsId }, 12000);
+          if (all.json && Number.isFinite(Number(all.json.count))) probe.total = Number(all.json.count);
+          const part = await get("/v1/ns/catalog/services", { hasIpCount: "true", withInstances: "false", pageNo: 1, pageSize: 30, serviceNameParam: name, groupNameParam: "", namespaceId: nsId }, 12000);
+          for (const x of (part.json && part.json.serviceList) || []) probe.similar.push({ name: String(x.name), group: String(x.groupName || ""), ips: Number(x.ipCount) || 0 });
+        });
+        const same = probe.similar.find(x => x.name.toLowerCase() === name.toLowerCase() && x.group !== group);
+        if (same) {
+          const r2 = await listInstances(same.group);
+          if (r2.status === 200 && ((r2.json && (r2.json.list || r2.json.hosts)) || []).length) { r = r2; usedGroup = same.group; }
+        }
+      }
       if (r.status >= 500 || r.status === 404) { serviceFound = false; return; }
       const list = (r.json && (r.json.list || r.json.hosts)) || [];
       for (const i of list.slice(0, 200)) instances.push({ ip: String(i.ip), port: Number(i.port) || 0, weight: Number(i.weight), healthy: i.healthy !== false, enabled: i.enabled !== false, ephemeral: i.ephemeral !== false, cluster: String(i.clusterName || "") });
-      const d = await get("/v1/ns/catalog/service", { serviceName: name, groupName: group, namespaceId: nsId });
+      const d = await get("/v1/ns/catalog/service", { serviceName: name, groupName: usedGroup, namespaceId: nsId });
       if (d.json && d.json.service) protectThreshold = Number(d.json.service.protectThreshold);
     });
     // 配置：这个服务名相关的（以及用户指定的 Data ID），只跑配置规则
@@ -551,7 +570,7 @@ async function nacosCheck(n, svcName) {
         for (const h of scanText(w.dataId, text)) configHits.push({ dataId: w.dataId, group: w.group, ...h });
       });
     }
-    return { ns: nsId, serviceFound, instances, protectThreshold, configs, configHits };
+    return { ns: nsId, serviceFound, instances, protectThreshold, configs, configHits, usedGroup, probe };
   };
   const nodes = await safe("集群节点", async () => {
     const r = await get("/v1/core/cluster/nodes", { withInstances: "false", pageNo: 1, pageSize: 50 }, 10000);
@@ -561,7 +580,8 @@ async function nacosCheck(n, svcName) {
 
   let cur = await readNs(ns, notes);
   // 配置的命名空间里既没有这个服务的实例、也没有它的配置：很可能服务在别的命名空间（比如填了 public，其实在 test），到其它命名空间里找
-  if (!cur.instances.length && !cur.configs.length) {
+  let elsewhere = null;
+  if (!cur.instances.length) {
     const others = await safe("命名空间列表", async () => {
       const r = await get("/v1/console/namespaces");
       const list = (r.json && (r.json.data || r.json)) || [];
@@ -575,7 +595,11 @@ async function nacosCheck(n, svcName) {
       if (r.instances.length) { hit = { r, o }; break; }
       if (r.configs.length && !withCfg) withCfg = { r, o };
     }
-    hit = hit || withCfg;
+    if (hit && cur.configs.length) {
+      elsewhere = { ns: hit.r.ns, name: String(hit.o.namespaceShowName || hit.r.ns || "public"), count: hit.r.instances.length, group: hit.r.usedGroup };
+      notes.push("服务 " + name + " 在命名空间「" + elsewhere.name + "」里有 " + elsewhere.count + " 个实例，不在配置的命名空间里");
+      hit = null;
+    } else hit = hit || (cur.configs.length ? null : withCfg);
     if (hit) {
       const was = ns || "public";
       notes.push("命名空间「" + was + "」里没有服务 " + name + (hit.r.instances.length ? "" : " 的实例") + "，自动改用「" + (hit.o.namespaceShowName || hit.r.ns || "public") + "」（" + (hit.r.ns || "public") + "）；请把目标里的命名空间改成它");
@@ -583,8 +607,8 @@ async function nacosCheck(n, svcName) {
       ns = hit.r.ns;
     }
   }
-  const { serviceFound, instances, protectThreshold, configs, configHits } = cur;
-  return { base, version, ns, group, service: name, serviceFound, instances, protectThreshold, nodes, configs, configHits, notes };
+  const { serviceFound, instances, protectThreshold, configs, configHits, usedGroup, probe } = cur;
+  return { base, version, ns, group: usedGroup || group, service: name, probe, elsewhere, configCount: configs.length, serviceFound, instances, protectThreshold, nodes, configs, configHits, notes };
 }
 
 module.exports = { httpCheck, swCheck, nacosCheck, checkUrl, SrcError, request };

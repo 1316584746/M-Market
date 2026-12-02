@@ -483,6 +483,18 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(no.message, /0 个实例|没找到这个服务/);
   });
 
+  it("Nacos 找不到服务：分组不同自动换分组；真没有时报告里写清查了什么、Nacos 怎么回、命名空间里有什么", async () => {
+    const p = await start();
+    nacos.state.services.set(["dev-ns", "OTHER_GROUP", "grp-svc"].join("\u0001"), { ns: "dev-ns", group: "OTHER_GROUP", name: "grp-svc", protectThreshold: 0, metadata: {}, selector: { type: "none" }, instances: [{ ip: "10.0.0.8", port: 80, weight: 1, healthy: true, enabled: true, ephemeral: true, clusterName: "DEFAULT", metadata: {} }] });
+    const t = await p.call("sh/test", { target: { name: "x", nacos: { url: nacos.base, user: USER, password: PASS, namespace: "dev-ns", service: "grp-svc" } }, which: "nacos" });
+    assert.match(t.message, /1 个实例/, t.message);
+    const { target } = await p.call("sh/save", { target: { name: "nobody", service: "nobody-here", nacos: { url: nacos.base, user: USER, password: PASS, namespace: "dev-ns", service: "nobody-here" } } });
+    const j = await runAndWait(p, target.id);
+    const txt = JSON.stringify(j.report);
+    assert.match(txt, /服务列表一共有/);
+    assert.match(txt, /不等于服务已注册|不代表服务注册了/);
+    assert.ok(!txt.includes(PASS));
+  });
   it("服务的 Logstore 不在配置的 Project 里：自动到账号下别的 Project 找同名 Logstore 再读", async () => {
     const p = await start();
     const r = await p.call("sh/test", { target: { name: "x", service: "moved-once", log: logCfg({ project: "proj-zzz", logstore: "{service}", query: "ERROR" }) }, which: "log" });
