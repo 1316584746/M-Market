@@ -326,7 +326,7 @@
   function viewProgress() {
     const j = S.job;
     if (j.state === "error") return '<div class="prog card"><h3 class="errt">检查失败</h3><div>' + esc(j.error) + '</div><div class="hint" style="margin-top:8px">到「目标管理」里用「测试连接」确认每个数据源都能连上，再重新检查。</div></div>';
-    return '<div class="prog card"><h3>正在检查 ' + esc((curT() || {}).name || "") + '…</h3>' + (j.steps || []).map(s => '<div class="step"><span class="ic ' + s.state + '">' + (STEP_ICON[s.state] || "") + "</span><span>" + esc(s.label) + '</span><span class="nt">' + esc(s.note || (s.state === "running" ? "进行中…" : s.state === "pending" ? "等待" : s.state === "ok" ? (s.ms / 1000).toFixed(1) + " 秒" : "")) + "</span></div>").join("") + '<div class="hint" style="margin-top:8px">已用 ' + Math.round((j.elapsed || 0) / 1000) + " 秒；全程只读，不会改动任何服务、配置或代码。</div></div>";
+    return '<div class="prog card"><h3>正在检查 ' + esc((curT() || {}).name || "") + '…</h3>' + (j.steps || []).map(s => '<div class="step"><span class="ic ' + s.state + '">' + (STEP_ICON[s.state] || "") + "</span><span>" + esc(s.label) + '</span><span class="nt">' + esc(s.note || (s.state === "running" ? "进行中…" : s.state === "pending" ? "等待" : s.state === "ok" ? (s.ms / 1000).toFixed(1) + " 秒" + (s.info ? " · " + s.info : "") : "")) + "</span></div>").join("") + '<div class="hint" style="margin-top:8px">已用 ' + Math.round((j.elapsed || 0) / 1000) + " 秒；全程只读，不会改动任何服务、配置或代码。</div></div>";
   }
 
   // ───────── 检查报告 ─────────

@@ -597,7 +597,9 @@ describe("service-health", { concurrency: 1 }, () => {
     const sql = fs2.find(f => f.id.startsWith("dep-slow-sql"));
     if (sql) assert.equal(sql.conf.level, "sample");
     const html = (await p.call("sh/html", { id: target.id })).html;
-    assert.match(html, /把握：/);  });
+    assert.match(html, /把握：/);
+    assert.match(String((j.steps.find(s => s.key === "code") || {}).info), /\d+ 个文件，\d+ 行/, "进度里写明扫了多少文件");
+    assert.match(String((j.steps.find(s => s.key === "code") || {}).info), /\d+ 个文件，\d+ 行/, "进度里写明扫了多少文件");  });
   it("ERROR 日志都没带堆栈时，明确指出出了错没法定位", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "skip", note: "" }, code: { state: "skip", note: "" }, log: { state: "ok", note: "" } };

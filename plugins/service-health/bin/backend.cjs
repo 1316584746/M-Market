@@ -512,6 +512,11 @@ async function execute(job, t) {
       src[key] = { state: "fail", note: msg };
     }
     s.ms = Date.now() - t0;
+    if (s.state === "ok" && res[key]) {
+      try {
+        s.info = scrubText(sourceInfo(key, res[key]), t); // 进度里写明读到了什么（比如扫了多少文件），不用等报告
+      } catch {}
+    }
     if (s.state === "ok" && res[key] && res[key].notes && res[key].notes.length) s.note = res[key].notes.length + " 项数据没取到（不影响其余检查）";
   };
   const on = configured(t);
