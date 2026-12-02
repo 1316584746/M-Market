@@ -330,8 +330,8 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
     const slowSql = allDb.filter(d => d.maxMs >= 200 || (d.totalMs >= 300 && d.count < 5)).sort((a, b) => b.totalMs - a.totalMs);
     const seenSql = new Set();
     const nplus = allDb.filter(d => d.count >= 5).sort((a, b) => b.totalMs - a.totalMs);
-    check("dependencies", "慢 SQL（单条 ≥ 200ms）", slowSql.length ? "warn" : "ok", slowSql.length ? slowSql.length + " 条：" + short(slowSql[0].statement, 60) : "在抽样链路里没有发现");
-    check("dependencies", "N+1 查询（同一条 SQL 在一次请求里 ≥ 5 次）", nplus.length ? "warn" : "ok", nplus.length ? nplus.length + " 处：" + short(nplus[0].statement, 60) + " × " + nplus[0].count : "在抽样链路里没有发现");
+    check("dependencies", "慢 SQL（单条 ≥ 200ms）", slowSql.length ? "warn" : "ok", slowSql.length ? slowSql.length + " 条：" + short(slowSql[0].statement, 60) : "只分析了 " + sw.traces.length + " 条抽样链路（最近 1 小时里最慢的几条 + 出错的几条），没发现；这不等于没有慢 SQL");
+    check("dependencies", "N+1 查询（同一条 SQL 在一次请求里 ≥ 5 次）", nplus.length ? "warn" : "ok", nplus.length ? nplus.length + " 处：" + short(nplus[0].statement, 60) + " × " + nplus[0].count : "只分析了 " + sw.traces.length + " 条抽样链路，没发现");
     for (const d of slowSql) {
       if (seenSql.has(d.statement) || seenSql.size >= 3) continue;
       seenSql.add(d.statement);

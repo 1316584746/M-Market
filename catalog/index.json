@@ -441,17 +441,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.15",
+      "latestVersion": "0.1.16",
       "versions": [
         {
-          "version": "0.1.15",
+          "version": "0.1.16",
           "releasedAt": "2026-12-02",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.15.dbxp",
-              "sha256": "aa8e96236da6a849fecb965d807371b348248591ccb7c661273e4ab8e46da0fb",
-              "size": 133105
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.16.dbxp",
+              "sha256": "cdb87be74b677a337a971c42b676b12c151a3fb1b8a3dce529ef12a5a2da29c3",
+              "size": 133154
             }
           ]
         }
