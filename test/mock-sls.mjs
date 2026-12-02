@@ -25,6 +25,7 @@ function rows(now) {
 
 export async function startMockSls() {
   const requests = [];
+  const seen = new Set();
   const server = http.createServer((req, res) => {
     const send = (code, body) => {
       res.writeHead(code, { "content-type": "application/json", "x-log-progress": "Complete" });
@@ -50,8 +51,10 @@ export async function startMockSls() {
     if (h.authorization !== want) return send(401, { errorCode: "SignatureNotMatch", errorMessage: "signature mismatch, secret " + SK });
     // ListProject / ListLogStores
     if (u.pathname === "/") return send(200, { total: 2, count: 2, projects: [{ projectName: "proj-b", description: "b", region: "mock" }, { projectName: "proj-a", description: "a", region: "mock" }] });
-    if (u.pathname === "/logstores") return send(200, { total: 2, count: 2, logstores: ["svc-b", "svc-a"] });
+    if (u.pathname === "/logstores") return send(200, { total: 3, count: 3, logstores: ["svc-b", "svc-a", "moved-once"] });
     if (!m) return send(404, { errorCode: "LogStoreNotExist", errorMessage: "logstore " + u.pathname + " does not exist" });
+    // 服务的 Logstore 在别的 Project 里：配置的 Project 第一次读报「没有这个 Logstore」，换 Project 再读就有
+    if (m[1] === "moved-once" && !seen.has("moved-once")) { seen.add("moved-once"); return send(404, { errorCode: "LogStoreNotExist", errorMessage: "logstore moved-once does not exist" }); }
     if (m[1] === "missing") return send(404, { errorCode: "LogStoreNotExist", errorMessage: "logstore missing does not exist" });
     if (/syntax-error/.test(q.query)) return send(400, { errorCode: "ParameterInvalid", errorMessage: "query syntax error" });
     const all = rows(Date.now());

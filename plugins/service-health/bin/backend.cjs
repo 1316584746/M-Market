@@ -637,7 +637,9 @@ async function logFind(p) {
         }
       }),
     );
-    found.sort((a, b) => b.matchedCount - a.matchedCount || a.total - b.total || (a.project < b.project ? -1 : 1));
+    const prefer = (Array.isArray(p.prefer) ? p.prefer : []).map(x => str(x, 200).toLowerCase()).filter(Boolean);
+    const score = f => f.matched.filter(m => prefer.includes(m.toLowerCase())).length * 10000 + f.matchedCount; // 当前这个服务所在的 Project 排最前
+    found.sort((a, b) => score(b) - score(a) || a.total - b.total || (a.project < b.project ? -1 : 1));
     return { found: found.slice(0, 5), scanned: cands.length };
   } catch (e) {
     const msg = t ? scrubText(e.message, t) : e.message;

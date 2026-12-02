@@ -96,7 +96,7 @@ async function getLogs(l, { from, to, offset, line, query, timeout = PAGE_TIMEOU
  * 读最近 windowMin 分钟的日志。query 里的 {service} 会换成服务名。
  * 返回 { items: [{ time(ms), text }], lines, truncated, query, windowMin, notes }
  */
-async function slsCheck(l, svcName, opts = {}) {
+async function slsCheckOnce(l, svcName, opts = {}) {
   // 时间范围 / 行数 / 总时限都来自配置（界面里可改），调用方显式传的优先（比如「测试连接」只读一小段）
   const now = opts.now ?? Date.now();
   const windowMin = opts.windowMin ?? clampInt(l.windowMin, 1, 1440, WINDOW_MIN);
@@ -157,6 +157,67 @@ async function slsCheck(l, svcName, opts = {}) {
   return { project: l.project, logstore: l.logstore, query, windowMin, lines: items.length, truncated, items: items.slice(0, maxLines), notes };
 }
 
+/** 系统自带的 Project（云监控、ARMS、OSS 日志等），找 Logstore 时不翻它们 */
+const SYS_PROJECT = /^(cms-|default-cms|proj-xtrace|oss-log|sls-alert|log-service|workspace-)/;
+const lsCache = new Map(); // endpoint|AccessKeyId → { at, map: Logstore 名(小写) → [Project] }
+
+/** 账号下哪些 Project 里有这个名字的 Logstore（翻一遍所有 Project，10 分钟内不重复翻） */
+async function findLogstore(l, logstore) {
+  const key = l.endpoint + "|" + l.accessKeyId;
+  let c = lsCache.get(key);
+  if (!c || Date.now() - c.at > 600000) {
+    const projects = (await slsList(l, "")).projects.map(x => x.name).filter(n => !SYS_PROJECT.test(n)).slice(0, 80);
+    const map = new Map();
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        while (next < projects.length) {
+          const name = projects[next++];
+          try {
+            for (const s of (await slsList(l, name)).logstores) {
+              const k = s.toLowerCase();
+              if (!map.has(k)) map.set(k, []);
+              map.get(k).push(name);
+            }
+          } catch {
+            /* 没权限的 Project 跳过 */
+          }
+        }
+      }),
+    );
+    for (const v of map.values()) v.sort();
+    c = { at: Date.now(), map, scanned: projects.length };
+    lsCache.set(key, c);
+  }
+  return { projects: c.map.get(String(logstore).toLowerCase()) || [], scanned: c.scanned };
+}
+
+/**
+ * 读日志。配置的 Project 里没有这个服务的 Logstore 时（服务分散在多个 Project 里很常见），
+ * 自动到账号下别的 Project 里找同名 Logstore 再读，并在结果里说明改用了哪个 Project。
+ */
+async function slsCheck(l, svcName, opts = {}) {
+  try {
+    return await slsCheckOnce(l, svcName, opts);
+  } catch (e) {
+    if (!(e instanceof SrcError) || !/没有这个 (Logstore|Project)/.test(e.message) || opts.noResolve) throw e;
+    const name = String(svcName || "").trim().replace(/[^\w.-]/g, "");
+    const logstore = String(l.logstore || "").replace(/\{service\}/g, name);
+    const project0 = String(l.project || "").replace(/\{service\}/g, name);
+    let found;
+    try {
+      found = await findLogstore(l, logstore);
+    } catch {
+      throw e; // 找不了（没有 ListProject 权限等）：还是报原来的错
+    }
+    const hit = found.projects.find(p => p !== project0);
+    if (!hit) throw new SrcError("账号下找不到叫「" + logstore + "」的 Logstore（对照了 " + found.scanned + " 个 Project）：确认这个服务的日志库名，或在公共设置里改 Logstore");
+    const r = await slsCheckOnce({ ...l, project: hit, logstore }, svcName, opts);
+    r.notes = [...(r.notes || []), "配置的 Project「" + project0 + "」里没有 Logstore「" + logstore + "」，自动改用 Project「" + hit + "」"];
+    return r;
+  }
+}
+
 /**
  * 列出这个账号能看到的 Project，或某个 Project 下的 Logstore（ListProject / ListLogStores，只读）。
  * 界面里用它做下拉选择，不用手敲、也不用写死。
@@ -211,4 +272,4 @@ async function slsList(l, project) {
   }
 }
 
-module.exports = { slsCheck, slsList, sign, slsUrl };
+module.exports = { slsCheck, slsList, findLogstore, sign, slsUrl };

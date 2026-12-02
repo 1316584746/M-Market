@@ -377,7 +377,7 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(bad.message, /AccessKey 不对/);
     assert.ok(!bad.message.includes("wrong-secret-xyz") && !bad.message.includes(SK));
     const miss = await p.call("sh/test", { target: { name: "x", service: "s", log: logCfg({ logstore: "missing" }) }, which: "log" });
-    assert.match(miss.message, /没有这个 Logstore/);
+    assert.match(miss.message, /没有这个 Logstore|账号下找不到叫「missing」的 Logstore/);
     const syn = await p.call("sh/test", { target: { name: "x", service: "s", log: logCfg({ query: "syntax-error" }) }, which: "log" });
     assert.match(syn.message, /查询语句有问题/);
     await assert.rejects(p.call("sh/save", { target: { name: "x", log: { endpoint: "http://example.com" } } }), /https/);
@@ -461,9 +461,20 @@ describe("service-health", { concurrency: 1 }, () => {
     const l1 = await p.call("sh/logList", { target: { log: logCfg() } });
     assert.deepEqual(l1.projects.map(x => x.name), ["proj-a", "proj-b"]);
     const l2 = await p.call("sh/logList", { target: { log: logCfg() }, project: "proj-a" });
-    assert.deepEqual(l2.logstores, ["svc-a", "svc-b"]);
+    assert.deepEqual(l2.logstores, ["moved-once", "svc-a", "svc-b"]);
     await assert.rejects(p.call("sh/logList", { target: { log: logCfg({ accessKeySecret: "wrong-secret-xyz" }) } }), e => /AccessKey 不对/.test(e.message) && !e.message.includes("wrong-secret-xyz") && !e.message.includes(SK));
     await assert.rejects(p.call("sh/logList", { target: { log: { endpoint: sls.endpoint } } }), /AccessKey ID/);
+  });
+
+  it("服务的 Logstore 不在配置的 Project 里：自动到账号下别的 Project 找同名 Logstore 再读", async () => {
+    const p = await start();
+    const r = await p.call("sh/test", { target: { name: "x", service: "moved-once", log: logCfg({ project: "proj-zzz", logstore: "{service}", query: "ERROR" }) }, which: "log" });
+    assert.equal(r.ok, true, r.message);
+    assert.match(r.message, /SLS proj-[ab]\/moved-once/, "改用了账号下有这个 Logstore 的 Project");
+    const none = await p.call("sh/test", { target: { name: "x", service: "missing", log: logCfg({ project: "proj-zzz", logstore: "{service}" }) }, which: "log" });
+    assert.equal(none.ok, false);
+    assert.match(none.message, /账号下找不到叫「missing」的 Logstore/);
+    assert.ok(!none.message.includes(SK));
   });
 
   it("按左上角的服务名自动找 Project；soft 模式出错当结果返回，不抛", async () => {
@@ -502,7 +513,7 @@ describe("service-health", { concurrency: 1 }, () => {
     await p.call("sh/saveDefaults", { useInstalled: false, sw: { url: sw.base }, log: logCfg({ project: "p-def", logstore: "{service}" }) });
     const r = await p.call("sh/remote", { refresh: true });
     assert.deepEqual(r.sources, { sw: true, log: true });
-    assert.deepEqual(r.items.map(i => i.service), ["ca-studio", "svc-a", "svc-b"]);
+    assert.deepEqual(r.items.map(i => i.service), ["ca-studio", "moved-once", "svc-a", "svc-b"]);
     assert.deepEqual(r.items[0].from, ["sw"]);
     assert.deepEqual(r.items[1].from, ["log"]);
     assert.equal(r.errors.length, 0);

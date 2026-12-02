@@ -457,6 +457,10 @@
    */
   const LL = {};
   /** 左上角服务列表里所有的服务名（代码仓库 + SkyWalking + SLS + 已建目标） */
+  function curServices() {
+    const t = (S.targets || []).find(x => x.id === S.cur);
+    return t ? [t.service, t.name].filter(Boolean) : [];
+  }
   function knownServices() {
     const set = new Set();
     ((S.services && S.services.items) || []).forEach(i => set.add(i.service));
@@ -491,7 +495,7 @@
       if (isDef && (!project || bad) && st.autoKey !== key + "|" + project) {
         st.autoKey = key + "|" + project;
         if (out) { out.className = "tres"; out.textContent = "按左上角的服务找 Project…"; }
-        const fr = await call("sh/logFind", { target: readDefaults(), useDefaults: true, names: knownServices(), soft: true }, 150000);
+        const fr = await call("sh/logFind", { target: readDefaults(), useDefaults: true, names: knownServices(), prefer: curServices(), soft: true }, 150000);
         if (fr.error) throw new Error(fr.error);
         if (fr.found.length) {
           const best = fr.found[0];
