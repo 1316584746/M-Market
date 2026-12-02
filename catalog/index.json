@@ -486,17 +486,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.4",
+      "latestVersion": "0.1.5",
       "versions": [
         {
-          "version": "0.1.4",
+          "version": "0.1.5",
           "releasedAt": "2026-12-02",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/skywalking-0.1.4.dbxp",
-              "sha256": "4eb5606ccfacd257c0f4fb622933e46520972ca103c8dbfd83f1b49aa07970ca",
-              "size": 40312
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/skywalking-0.1.5.dbxp",
+              "sha256": "f2f5ea9971babc8944009015888520ca54bf3cb584dc7ca3794d8541d14e64fb",
+              "size": 48353
             }
           ]
         }

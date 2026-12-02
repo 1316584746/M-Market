@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var call = function (m, p, ms) { return api.invoke(m, p || {}, { timeoutMs: ms || 60000 }); };
-  var S = { tab: "svc", status: null, mode: "", services: null, service: "", range: "30m", sub: "overview", q: "", seq: 0, tr: { state: "ALL", order: "BY_START_TIME", min: "" }, trace: "", alarmQ: null, alarmRange: "24h", spanData: null, stats: null, topoScope: "focus", inst: "", ep: "" };
+  var S = { tab: "svc", status: null, mode: "", services: null, service: "", range: "30m", sub: "dash", dash: { tab: 0, tpl: "" }, q: "", seq: 0, tr: { state: "ALL", order: "BY_START_TIME", min: "" }, trace: "", alarmQ: null, alarmRange: "24h", spanData: null, stats: null, topoScope: "focus", inst: "", ep: "" };
   var COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
   var RANGES = [["15m", "最近 15 分钟"], ["30m", "最近 30 分钟"], ["1h", "最近 1 小时"], ["3h", "最近 3 小时"], ["6h", "最近 6 小时"], ["12h", "最近 12 小时"], ["24h", "最近 24 小时"], ["3d", "最近 3 天"], ["7d", "最近 7 天"], ["30d", "最近 30 天"]];
 
@@ -66,7 +66,7 @@
     series.forEach(function (s) { s.points.forEach(function (p) { if (p[1] != null) vals.push(p[1]); }); });
     if (series.length) times = series[0].points.map(function (p) { return p[0]; });
     if (!vals.length || times.length < 2) return '<div class="nodata">这段时间没有数据</div>';
-    var W = 640, H = o.h || 170, L = 46, R = 10, T = 8, B = 20;
+    var W = o.w || 640, H = o.h || 170, L = 46, R = 10, T = 8, B = 20;
     var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
     if (o.fit) { var pad2 = (hi - lo || Math.abs(hi) || 1) * 0.15; lo = lo - pad2; hi = hi + pad2; if (o.max != null && hi > o.max) hi = o.max; } else { lo = Math.min(0, lo); }
     if (hi === lo) hi = lo + 1;
@@ -211,7 +211,7 @@
   }
 
   // ───────── 服务：详情 ─────────
-  var SUBS = [["overview", "概览"], ["topo", "拓扑"], ["endpoints", "端点"], ["instances", "实例"], ["traces", "链路"]];
+  var SUBS = [["dash", "看板"], ["overview", "概览"], ["topo", "拓扑"], ["endpoints", "端点"], ["instances", "实例"], ["traces", "链路"]];
 
   function renderDetail() {
     var r = S.services;
@@ -232,6 +232,7 @@
     var n = S.seq;
     var body = $("body");
     if (!body) return;
+    if (S.sub === "dash") return loadDash(n, body);
     if (S.sub === "overview") return loadOverview(n, body);
     if (S.sub === "topo") return loadTopo(n, body);
     if (S.sub === "endpoints") return loadEndpoints(n, body);
@@ -268,6 +269,75 @@
         '<div class="charts">' + panel("resp", "平均响应时间") + panel("cpm", "吞吐量") + panel("sla", "成功率") + panel("apdex", "Apdex") + (m.errs ? panel("errs", "估算失败请求数（吞吐 × 失败率）", "wide") : "") + pct + "</div>" +
         (o.errors.length ? '<p class="hint warn" style="margin-top:8px">有几项没取到：' + esc(o.errors.join("；")) + "</p>" : "");
     }).catch(function (e) { if (alive(n)) body.innerHTML = failBox(e); });
+  }
+
+  // ───────── 看板：和 SkyWalking 网页同一份仪表盘模板 ─────────
+  var KNOWN_UNIT = { ms: 1, "%": 1, "calls/min": 1, apdex: 1, bytes: 1 };
+  function unitKey(u) { var k = String(u || "").replace(/\s+/g, "").toLowerCase(); return KNOWN_UNIT[k] ? k : ""; }
+  function fmtU(v, unit) {
+    if (v == null || !isFinite(v)) return "—";
+    var k = unitKey(unit);
+    if (k) return fmtVal(v, k);
+    return trim(v) + (unit ? " " + unit : "");
+  }
+  function dashChart(w, W) {
+    var slotW = ((W - 230) / 24) * w.w + (w.w - 1) * 10 - 20;
+    var slotH = w.h * 20 - 10 - 40;
+    var legend = w.series.length > 1 ? 22 : 0;
+    var cw = Math.max(200, Math.round(slotW));
+    var ch = Math.max(70, Math.round(slotH - legend));
+    return chartHtml(w.series.map(function (s, i) { return { name: s.name || w.title, color: COLORS[i % COLORS.length], points: s.points }; }), { unit: unitKey(w.unit), w: cw, h: ch });
+  }
+  function lastOf(points) { for (var i = points.length - 1; i >= 0; i--) if (points[i][1] != null) return points[i][1]; return null; }
+  function dashWidget(w, W) {
+    var pos = "grid-column:" + (w.x + 1) + " / span " + w.w + ";grid-row:" + (w.y + 1) + " / span " + w.h;
+    var sub = "";
+    var body = "";
+    if (w.kind === "series") {
+      if (w.series.length === 1) sub = "<small>最新 " + esc(fmtU(lastOf(w.series[0].points), w.unit)) + "</small>";
+      body = w.series.length ? dashChart(w, W) : '<div class="nodata">没有数据</div>';
+    } else if (w.kind === "card") {
+      var big = w.items.length === 1;
+      body = '<div class="dcards' + (big ? " one" : "") + '">' + (w.items.length ? w.items.map(function (it) { return '<div class="dc"><div class="dv">' + esc(fmtU(it.value, it.unit)) + "</div>" + (it.name && it.name !== w.title ? '<div class="dn">' + esc(it.name) + "</div>" : "") + "</div>"; }).join("") : '<div class="nodata">没有数据</div>') + "</div>";
+    } else if (w.kind === "toplist") {
+      var max = Math.max.apply(null, w.items.map(function (x) { return x.value; }).concat([1e-9]));
+      body = w.items.length ? '<div class="dscroll">' + w.items.map(function (x) { return '<div class="rank"><span class="nm" title="' + esc(x.name) + '">' + esc(x.name) + '</span><span class="vv">' + esc(fmtU(x.value, w.unit)) + '</span><span class="bt"><i style="width:' + Math.max(1, x.value / max * 100).toFixed(1) + '%"></i></span></div>'; }).join("") + "</div>" : '<div class="nodata">没有数据</div>';
+    } else if (w.kind === "kv") {
+      body = '<div class="dscroll"><table class="tbl"><tbody>' + w.rows.map(function (r) { return "<tr><td>" + esc(r.name || w.title) + '</td><td style="text-align:right;font-weight:600">' + esc(fmtU(r.value, r.unit)) + "</td></tr>"; }).join("") + "</tbody></table></div>";
+    } else if (w.kind === "table") {
+      body = w.rows.length ? '<div class="dscroll"><table class="tbl"><thead><tr><th>' + (w.entity === "instance" ? "实例" : "端点") + "</th>" + w.columns.map(function (c) { return "<th>" + esc(c.label) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+        w.rows.map(function (r) { return '<tr><td title="' + esc(r.name) + '">' + esc(r.name) + "</td>" + r.values.map(function (v, i) { return "<td>" + esc(fmtU(v, w.columns[i].unit)) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>" : '<div class="nodata">没有数据</div>';
+    } else if (w.kind === "text") {
+      body = '<div class="dtext">' + esc(w.text) + "</div>";
+    } else if (w.kind === "link") {
+      body = '<div class="nodata" style="flex-direction:column;gap:6px;height:auto;padding:12px 0">' + esc(w.note) + (w.to ? '<button class="dbx-btn" type="button" data-act="dlink" data-to="' + esc(w.to) + '">' + (w.to === "alarm" ? "去看告警" : "去看") + "</button>" : "") + "</div>";
+    } else {
+      body = '<div class="warn" style="font-size:12px;white-space:pre-wrap">' + esc(w.error || "没取到") + "</div>";
+    }
+    if (w.error && w.kind !== "error") body += '<div class="hint warn" style="font-size:11px">部分没取到：' + esc(w.error) + "</div>";
+    return '<div class="dw" style="' + pos + '"><div class="pt" title="' + esc(w.tips) + '">' + esc(w.title || "") + sub + "</div>" + body + "</div>";
+  }
+  function dashHtml(d) {
+    var W = $("view").clientWidth || 900;
+    var head = '<div class="dbar"><span class="hint">和 SkyWalking 网页同一份看板模板（取自 OAP）：</span>' +
+      (d.templates.length > 1 ? '<select id="dtpl" title="换一个看板模板">' + d.templates.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.current ? " selected" : "") + ">" + esc(t.name) + (t.layer ? "（" + esc(t.layer) + "）" : "") + "</option>"; }).join("") + "</select>" : "<b>" + esc(d.template.name) + "</b>") +
+      '<button class="dbx-btn" type="button" data-act="dreload" title="重新读取 OAP 里的模板（网页上改了看板之后点一下）">重新读取模板</button></div>';
+    var tabs = d.tabs.length > 1 ? '<div class="seg" style="margin-bottom:10px">' + d.tabs.map(function (t) { return '<button type="button" data-act="dtab" data-i="' + t.index + '" class="' + (t.index === d.tab ? "on" : "") + '">' + esc(t.name) + "</button>"; }).join("") + "</div>" : "";
+    var ws = d.widgets.length ? '<div class="dgrid">' + d.widgets.map(function (w) { return dashWidget(w, W); }).join("") + "</div>" : '<div class="empty">这一页没有组件。</div>';
+    return head + tabs + ws;
+  }
+  function loadDash(n, body) {
+    body.innerHTML = loading();
+    call("sw/dashboard", { service: S.service, range: S.range, template: S.dash.tpl, tab: S.dash.tab, refresh: !!S.dash.refresh }, 150000).then(function (d) {
+      if (!alive(n)) return;
+      S.dash.refresh = false;
+      S.dash.tab = d.tab;
+      body.innerHTML = dashHtml(d);
+    }).catch(function (e) {
+      if (!alive(n)) return;
+      S.dash.refresh = false;
+      body.innerHTML = failBox(e) + '<p class="hint" style="margin-top:8px">读不到网页看板时，可以先看「概览」「端点」「实例」这些内置页面。<button class="dbx-btn" type="button" data-act="sub" data-sub="overview">看概览</button></p>';
+    });
   }
 
   function loadEndpoints(n, body) {
@@ -556,6 +626,7 @@
     var id = e.target.id;
     if (id === "range") { S.range = e.target.value; S.trace = ""; loadSub(); }
     else if (id === "svcsel") { S.service = e.target.value; S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
+    else if (id === "dtpl") { S.dash.tpl = e.target.value; S.dash.tab = 0; loadSub(); }
     else if (id === "arange") { S.alarmRange = e.target.value; renderAlarm(); }
   });
   document.addEventListener("input", function (e) { if (e.target.id === "q") { S.q = e.target.value; paintList(); } });
@@ -581,7 +652,7 @@
       var inp = $(el.getAttribute("data-for"));
       if (inp) { var show = inp.type === "password"; inp.type = show ? "text" : "password"; el.innerHTML = show ? EYE_OFF : EYE; }
     }
-    else if (act === "pick") { S.service = el.getAttribute("data-name"); S.sub = "overview"; S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
+    else if (act === "pick") { S.service = el.getAttribute("data-name"); S.sub = "dash"; S.dash.tab = 0; S.trace = ""; S.ep = ""; S.inst = ""; S.alarmQ = null; renderDetail(); }
     else if (act === "back") { S.service = ""; S.trace = ""; renderList(); }
     else if (act === "setdef") {
       call("sw/default", { service: S.service, layer: "" }).then(function () { S.services.defaultService = S.service; renderDetail(); }).catch(function (err) { $("body").innerHTML = failBox(err); });
@@ -595,6 +666,13 @@
     else if (act === "trace") { S.trace = el.getAttribute("data-id"); loadSub(); }
     else if (act === "trace-back") { S.trace = ""; loadSub(); }
     else if (act === "span") toggleSpan(el);
+    else if (act === "dtab") { S.dash.tab = Number(el.getAttribute("data-i")) || 0; loadSub(); }
+    else if (act === "dreload") { S.dash.refresh = true; loadSub(); }
+    else if (act === "dlink") {
+      var to = el.getAttribute("data-to");
+      if (to === "alarm") { S.tab = "alarm"; S.alarmQ = S.service; render(); }
+      else { S.sub = to; var sb = $("subs"); if (sb) Array.prototype.forEach.call(sb.querySelectorAll("button"), function (b) { b.classList.toggle("on", b.getAttribute("data-sub") === to); }); loadSub(); }
+    }
     else if (act === "asearch") { S.alarmQ = $("aq").value; S.alarmRange = $("arange").value; renderAlarm(); }
   });
 

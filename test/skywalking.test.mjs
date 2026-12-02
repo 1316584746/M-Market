@@ -264,6 +264,77 @@ describe("skywalking", { concurrency: 1 }, () => {
     }
   });
 
+  it("网页看板：读 OAP 里的仪表盘模板，按它的布局和表达式取数；单个组件出错不影响其它", async () => {
+    const p = await start();
+    await p.call("sw/connect", { url: DASH_URL(mock.base), mode: "basic", username: USER, password: PASS });
+    const d = await p.call("sw/dashboard", { service: "ca-studio", range: "15m" });
+    assert.equal(d.template.name, "General-Service");
+    assert.deepEqual(d.tabs.map(t => t.name), ["Overview", "Instance", "Endpoint", "Trace"]);
+    assert.ok(d.templates.some(t => t.name === "Virtual-Database-Service"));
+    assert.ok(!d.templates.some(t => t.name === "General-Root"), "根页面模板不是服务看板");
+    const by = t => d.widgets.find(w => w.title === t);
+    const apdex = by("Service Apdex");
+    assert.equal(apdex.kind, "card");
+    assert.equal(apdex.items[0].unit, "apdex");
+    assert.equal(by("Success Rate").items[0].unit, "%");
+    const resp = by("Service Avg Response Time");
+    assert.equal(resp.kind, "series");
+    assert.equal(resp.unit, "ms");
+    assert.equal(resp.series[0].name, "Avg Response Time");
+    assert.ok(resp.series[0].points.length >= 14);
+    assert.equal(resp.series[0].points[2][1], null, "没有数据的点是空的，不是 0");
+    const pct = by("Service Response Time Percentile");
+    assert.deepEqual(pct.series.map(s => s.name), ["P50", "P75", "P90", "P95", "P99"]);
+    const top = by("Slow Endpoints (ms)");
+    assert.equal(top.kind, "toplist");
+    assert.equal(top.items[0].name, "POST:/api/promote/run");
+    assert.equal(by("Broken Metric").kind, "error");
+    assert.match(by("Broken Metric").error, /bad_metric/);
+    assert.equal(d.widgets.find(w => w.kind === "text").text, "说明文字组件");
+    // 布局原样带回来（24 栅格）
+    assert.deepEqual([resp.x, resp.y, resp.w, resp.h], [6, 0, 6, 12]);
+
+    const inst = await p.call("sw/dashboard", { service: "ca-studio", range: "15m", tab: 1 });
+    const il = inst.widgets[0];
+    assert.equal(il.kind, "table");
+    assert.deepEqual(il.columns.map(c => c.label), ["Load", "Success Rate"]);
+    assert.equal(il.rows[0].name, "ca-studio-1@10.0.0.1");
+    assert.equal(il.rows[0].values[0], 300);
+    assert.ok(mock.queries.some(x => /serviceInstanceName: "ca-studio-1@10.0.0.1"/.test(x) && /execExpression/.test(x)));
+    const ep = await p.call("sw/dashboard", { service: "ca-studio", range: "15m", tab: 2 });
+    assert.equal(ep.widgets[0].rows.length, 2);
+    const tr = await p.call("sw/dashboard", { service: "ca-studio", range: "15m", tab: 3 });
+    assert.equal(tr.widgets[0].kind, "link");
+    assert.equal(tr.widgets[0].to, "traces");
+    // 指定模板；数据库服务用数据库模板
+    const db = await p.call("sw/dashboard", { service: "mysql:3306", range: "15m" });
+    assert.equal(db.template.name, "Virtual-Database-Service");
+    assert.ok(mock.queries.every(x => !/mutation/i.test(x)));
+
+    // 老版本 OAP 没有 owner 字段：去掉后重试，仍然能出榜单
+    mock.setMode("no-owner");
+    try {
+      const d2 = await p.call("sw/dashboard", { service: "ca-studio", range: "15m" });
+      assert.equal(d2.widgets.find(w => w.title === "Slow Endpoints (ms)").kind, "toplist");
+    } finally {
+      mock.setMode("ok");
+    }
+    // 没有表达式查询（9.5 以前）：每个组件各自报原因，不是整页崩
+    mock.setMode("no-mqe");
+    try {
+      const d3 = await p.call("sw/dashboard", { service: "ca-studio", range: "15m" });
+      assert.ok(d3.widgets.filter(w => w.kind === "error").length >= 5);
+    } finally {
+      mock.setMode("ok");
+    }
+    mock.setMode("no-templates");
+    try {
+      await assert.rejects(p.call("sw/dashboard", { service: "ca-studio", range: "15m", refresh: true }), /getAllTemplates/);
+    } finally {
+      mock.setMode("ok");
+    }
+  });
+
   it("告警；AI 工具的文字结果不含密码", async () => {
     const p = await start();
     await p.call("sw/connect", { url: DASH_URL(mock.base), mode: "basic", username: USER, password: PASS });

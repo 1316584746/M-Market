@@ -954,6 +954,10 @@ async function alarms({ keyword, range, size } = {}) {
   };
 }
 
+// ───────── 网页看板：照 SkyWalking 网页里的仪表盘模板取数 ─────────
+
+const dash = require("./dash.cjs")({ gql, firstOk, pool, q, num, checkName, scrub, durationOf, services, serviceId });
+
 // ───────── AI 工具的文字输出 ─────────
 
 const n1 = v => (v == null || !Number.isFinite(v) ? "—" : Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 100) / 100));
@@ -981,6 +985,7 @@ serve({
     "sw/topology": async p => topology(p || {}),
     "sw/instanceMetrics": async p => instanceMetrics(p || {}),
     "sw/endpointMetrics": async p => endpointMetrics(p || {}),
+    "sw/dashboard": async p => dash.dashboard(p || {}),
   },
   tools: [
     {
