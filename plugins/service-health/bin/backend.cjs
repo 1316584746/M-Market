@@ -572,7 +572,7 @@ function sourceInfo(k, r) {
   if (!r) return "";
   if (k === "http") return r.base + "，健康检查 " + (r.health.reachable ? "可访问" : "不可访问") + "，指标 " + Object.keys(r.metrics).length + " 项";
   if (k === "sw") return r.serviceFound === false ? "没有找到服务 " + r.service : "SkyWalking " + (r.version || "") + "，服务 " + r.service + "，" + r.instanceCount + " 个实例，" + r.traces.length + " 条链路已分析";
-  if (k === "nacos") return "Nacos " + (r.version || "") + "，" + (r.serviceFound ? r.instances.length + " 个实例" : "未找到服务") + "，" + r.configs.length + " 个配置已检查";
+  if (k === "nacos") return "Nacos " + (r.version || "") + "，" + (r.serviceFound ? r.instances.length + " 个实例" : "服务列表里没有它（未注册，或本来就只用配置中心）") + "，" + r.configs.length + " 个配置已检查";
   if (k === "log") return "SLS " + r.project + "/" + r.logstore + "，最近 " + r.windowMin + " 分钟读到 " + r.lines + " 行（查询：" + r.query + "）";
   if (k === "code") return r.stats.files + " 个文件，" + r.stats.lines + " 行";
   return "";
@@ -714,7 +714,7 @@ async function testSource(p) {
       const r = await nacosCheck({ ...t.nacos, dataIds: "" }, t.nacos.service || t.service || "x").catch(e => ({ __err: e }));
       if (r.__err) return done(false, r.__err.message);
       if (p.useDefaults) return done(true, "Nacos " + (r.version || "")); // 公共设置里没有具体服务，只说连上了
-      return done(true, "Nacos " + (r.version || "") + (r.serviceFound ? "，服务有 " + r.instances.length + " 个实例" : "，连上了但没找到这个服务"));
+      return done(true, "Nacos " + (r.version || "") + (r.serviceFound ? "，服务有 " + r.instances.length + " 个实例" : "，连上了；服务列表里没有这个服务（未注册，或本来就只用配置中心）"));
     }
     if (which === "log") {
       const r = await slsCheck(t.log, t.sw.service || t.service || "x", { windowMin: 5, maxLines: 50 });

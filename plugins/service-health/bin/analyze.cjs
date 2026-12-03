@@ -62,6 +62,16 @@ function nacosMissEvidence(n) {
   if (n.configCount) out.push("该命名空间里有 " + n.configCount + " 个 " + n.service + " 的配置（配置存在，不等于服务已注册）");
   return out;
 }
+/**
+ * 代码 / 配置里是否把「注册到 Nacos」关掉了（只扫主代码，不含测试）。
+ * 只要有任何一个文件明确写了 register-enabled: true（比如某个环境的 profile 又打开了），就不当作「本来就不注册」。
+ * 返回第一条 false 的命中 { file, line, key }；没有返回 null。
+ */
+function registryDisabled(code) {
+  const list = (code && code.index && code.index.registry) || [];
+  if (list.some(x => x.reg && x.value === "true")) return null;
+  return list.find(x => x.value === "false") || null;
+}
 function analyze({ target, http, sw, nacos, code, logs, src }) {
   const findings = [];
   const checks = Object.fromEntries(DIMS.map(d => [d.key, []]));
@@ -138,6 +148,10 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
   }
   if (!nacos) {
     check("availability", "注册中心里的实例", "skip", src.nacos.note || "没有配置 Nacos");
+  } else if (!nacos.serviceFound && registryDisabled(code)) {
+    // 代码配置里就把注册关了（register-enabled: false）：只把 Nacos 当配置中心用，服务列表里没有它是预期的，不算问题
+    const r = registryDisabled(code);
+    check("availability", "服务已在 Nacos 注册", "ok", "不适用：代码里关了注册（" + r.file + ":" + r.line + " " + r.key + "=false），这个服务只把 Nacos 当配置中心，服务列表里没有它是预期的" + (nacos.configCount ? "；配置中心里读到了 " + nacos.configCount + " 个它的配置" : ""));
   } else if (!nacos.serviceFound) {
     check("availability", "服务已在 Nacos 注册", "bad", "没有找到服务 " + nacos.service + "（分组 " + nacos.group + "）");
     add({

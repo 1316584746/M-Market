@@ -45,6 +45,45 @@ function makeFile(rel, text) {
   return f;
 }
 
+/**
+ * 配置里把「注册到 Nacos」关掉的写法（这个服务只把 Nacos 当配置中心用，本来就不会出现在服务列表里）：
+ *   properties：spring.cloud.nacos.discovery.register-enabled=false / spring.cloud.nacos.discovery.enabled=false
+ *   yml：nacos → discovery → register-enabled: false（或 enabled: false），按缩进往上找到父级键
+ * 返回所有命中（行 0 基、键、true / false）；明确写 true 的注册开关说明某个环境又打开了注册。
+ */
+function registryOff(f) {
+  const out = [];
+  if (!f.isCfg) return out;
+  const lines = f.lines;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*[#!]/.test(l)) continue;
+    if (f.ext === ".properties") {
+      const m = /^\s*((?:spring\.cloud\.)?nacos\.discovery\.(register-enabled|registerEnabled|enabled)|spring\.cloud\.(?:nacos\.)?discovery\.(enabled)|spring\.cloud\.service-registry\.auto-registration\.(enabled))\s*[=:]\s*(true|false)\s*$/i.exec(l);
+      if (m) out.push({ line: i, key: m[1], reg: /register/i.test(m[1]) || /auto-registration/i.test(m[1]), value: m[5].toLowerCase() });
+      continue;
+    }
+    const m = /^(\s*)(register-enabled|registerEnabled|enabled)\s*:\s*['"]?(true|false)['"]?\s*(#.*)?$/i.exec(l);
+    if (!m) continue;
+    // 往上按缩进找父级键，必须在 nacos / cloud 的 discovery（或 service-registry.auto-registration）下面
+    const parents = [];
+    let indent = m[1].length;
+    for (let k = i - 1; k >= 0 && indent > 0; k--) {
+      const p = /^(\s*)([\w.-]+)\s*:\s*(#.*)?$/.exec(lines[k]);
+      if (p && p[1].length < indent) {
+        parents.unshift(p[2].toLowerCase());
+        indent = p[1].length;
+      }
+    }
+    const under = parents.join(".");
+    const value = m[3].toLowerCase();
+    const isReg = /register/i.test(m[2]);
+    if (/(^|\.)discovery$/.test(under) && /nacos|cloud/.test(under)) out.push({ line: i, key: under + "." + m[2], reg: isReg, value });
+    else if (/service-registry\.auto-registration$/.test(under) && !isReg) out.push({ line: i, key: under + "." + m[2], reg: true, value });
+  }
+  return out;
+}
+
 /** 去掉字符串和注释之后数花括号，返回从 start 行开始的第一个 { 配对的 } 所在行（0 基）；找不到返回 -1 */
 function blockEnd(lines, start) {
   let depth = 0;
@@ -702,7 +741,7 @@ async function scan(dir, opts = {}) {
   const state = { count: 0, truncated: false };
   walk(root, rels, state);
   const byRule = {};
-  const index = { controllers: [], sqls: [], entities: [], files: new Map() };
+  const index = { controllers: [], sqls: [], entities: [], files: new Map(), registry: [] };
   const stats = { files: 0, java: 0, xml: 0, config: 0, lines: 0, skippedBig: 0, truncated: state.truncated, root };
   let tick = 0;
   for (const rel of rels) {
@@ -724,6 +763,7 @@ async function scan(dir, opts = {}) {
     else if (f.isXml) stats.xml++;
     else stats.config++;
     indexFile(f, index);
+    for (const off of registryOff(f)) if (index.registry.length < 12) index.registry.push({ file: rel, line: off.line + 1, key: off.key, reg: off.reg, value: off.value, snippet: snippet(f, off.line) });
     for (const r of RULES) {
       if (!r.applies(f)) continue;
       let hits;

@@ -595,6 +595,48 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(a.conf.label, /推断/);
   });
 
+  it("代码里把 Nacos 注册关了（register-enabled: false）：服务列表里没有它是预期的，不报「找不到服务」", async () => {
+    const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
+    const { scan } = requireCjs("../plugins/service-health/bin/code.cjs");
+    const mk = files => {
+      const dir = tmpdir();
+      for (const [rel, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(dir, rel), text);
+      }
+      return dir;
+    };
+    const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "ok", note: "" }, code: { state: "ok", note: "" }, log: { state: "skip", note: "" } };
+    const nacos = { base: "x", version: "2", ns: "test", group: "DEFAULT_GROUP", service: "ca-studio", serviceFound: false, instances: [], nodes: [], configs: [], configHits: [], notes: [], configCount: 2, probe: { status: 500, total: 1, similar: [], names: ["a [G]"] }, scanned: [] };
+    const run = async files => {
+      const code = await scan(mk(files));
+      const r = analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos, code, logs: null, src });
+      return { r, code };
+    };
+    // yml：spring.cloud.nacos.discovery.register-enabled: false（和 ca-studio 的 bootstrap.yml 一样）；测试目录里写的不算
+    const yml = "spring:\n  application:\n    name: ca-studio\n  cloud:\n    nacos:\n      config:\n        server-addr: x:8848\n      discovery:\n        server-addr: x:8848\n        register-enabled: false\n";
+    const a = await run({ "src/main/resources/bootstrap.yml": yml, "src/test/resources/bootstrap.properties": "spring.cloud.nacos.discovery.register-enabled=true\n" });
+    assert.equal(a.code.index.registry.length, 1);
+    assert.equal(a.code.index.registry[0].file, "src/main/resources/bootstrap.yml");
+    assert.ok(!a.r.findings.some(f => f.id.startsWith("avail-not-registered")), "不该再报没注册");
+    const ck = a.r.dims.find(d => d.key === "availability").checks.find(c => c.name === "服务已在 Nacos 注册");
+    assert.equal(ck.status, "ok");
+    assert.match(ck.detail, /bootstrap\.yml:10.*register-enabled/);
+    assert.match(ck.detail, /配置中心/);
+    // properties 写法
+    const b = await run({ "src/main/resources/application.properties": "spring.application.name=ca-studio\nspring.cloud.nacos.discovery.register-enabled=false\n" });
+    assert.ok(!b.r.findings.some(f => f.id.startsWith("avail-not-registered")));
+    // 没关注册：照常报
+    const c = await run({ "src/main/resources/bootstrap.yml": yml.replace("register-enabled: false", "namespace: test") });
+    assert.ok(c.r.findings.some(f => f.id === "avail-not-registered"));
+    // 某个环境又把注册打开了（profile 里 register-enabled: true）：不能当作「本来就不注册」
+    const d = await run({ "src/main/resources/bootstrap.yml": yml, "src/main/resources/application-prod.yml": yml.replace("register-enabled: false", "register-enabled: true") });
+    assert.ok(d.r.findings.some(f => f.id === "avail-not-registered"));
+    // 没配代码目录：照常报
+    const e = analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos, code: null, logs: null, src });
+    assert.ok(e.findings.some(f => f.id === "avail-not-registered"));
+  });
+
   it("每条结论都标了把握程度：规则命中是已核实、慢 SQL 是样本有限；报告里能看到", async () => {
     const p = await start();
     const { target } = await p.call("sh/save", { target: full() });
