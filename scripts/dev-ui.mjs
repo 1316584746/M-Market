@@ -42,7 +42,7 @@ const SHIM = `<style>${KIT}</style><script>(function(){
   var call = function (method, params) {
     return fetch("/__rpc", { method: "POST", body: JSON.stringify({ method: method, params: params || {} }) }).then(function (r) { return r.json(); }).then(function (j) { if (j.error) throw new Error(j.error); return j.result; });
   };
-  window.dbxPlugin = { ready: Promise.resolve({}), invoke: function (m, p) { return call(m, p); }, request: call, locale: "zh-CN", theme: { appearance: theme, tokens: {} }, capabilities: {}, onContext: function () {}, onEvent: function () {} };
+  window.dbxPlugin = { ready: Promise.resolve({}), invoke: function (m, p) { return call(m, p); }, request: call, locale: "zh-CN", context: (function () { var m = /[?&]cid=([^&]+)/.exec(location.search); return m ? { connectionId: decodeURIComponent(m[1]) } : {}; })(), theme: { appearance: theme, tokens: {} }, capabilities: {}, onContext: function () {}, onEvent: function () {} };
 })();</script>`;
 
 const cleanups = [];
@@ -123,8 +123,16 @@ if (id === "service-health") {
 
 if (ncMock) await plug.call("nc/connect", { url: ncMock.base + "/nacos/#/configurationManagement?namespace=", username: NC_USER, password: NC_PASS, writable: process.env.DEV_WRITABLE === "1" });
 if (rdMock) {
-  await plug.call("rd/connSave", { url: rdMock.url, password: RD_PASS });
-  if (process.env.DEV_WRITABLE === "1") await plug.call("rd/setReadonly", { readonly: false });
+  if (process.env.DEV_HOST === "1") {
+    // 模拟 M-Harness 连接类插件：宿主交来连接，界面用 ?cid=h1 打开（DEV_PROD=1 = 生产环境，永远只读）
+    const prod = process.env.DEV_PROD === "1";
+    await plug.call("connection/connect", { connection: { id: "h1", name: "悟空", host: "127.0.0.1", port: rdMock.port, username: "", password: RD_PASS, db: 0, config: { environment: prod ? "生产" : "测试", is_production: prod } } });
+    if (process.env.DEV_WRITABLE === "1" && !prod) await plug.call("rd/setReadonly", { connectionId: "h1", readonly: false });
+    console.log("宿主连接模式：界面地址后面加 ?cid=h1");
+  } else {
+    await plug.call("rd/connSave", { url: rdMock.url, password: RD_PASS });
+    if (process.env.DEV_WRITABLE === "1") await plug.call("rd/setReadonly", { readonly: false });
+  }
 }
 if (swMock) await plug.call("sw/connect", { url: swMock.base + "/dashboard/GENERAL/Service/Y2Etc3R1ZGlv.1/General-Service", mode: "basic", username: SW_USER, password: SW_PASS });
 if (grafanaMock) await plug.call("gf/connect", { url: grafanaMock.base, username: USER, password: PASS });

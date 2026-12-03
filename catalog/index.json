@@ -438,17 +438,17 @@
         "fs.read",
         "net.connect:tcp"
       ],
-      "latestVersion": "0.1.1",
+      "latestVersion": "0.2.0",
       "versions": [
         {
-          "version": "0.1.1",
+          "version": "0.2.0",
           "releasedAt": "2026-12-03",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.1.1.dbxp",
-              "sha256": "659757d25a4e4f22b629a685dd43d0e461e2b6745352721febe8cb47d1826c07",
-              "size": 34205
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.2.0.dbxp",
+              "sha256": "2d422ea6695f7b2355143798ee33df6eadea33c3af3b94fd20f24ae543268d8f",
+              "size": 36835
             }
           ]
         }

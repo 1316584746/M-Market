@@ -3,7 +3,10 @@
   const api = window.dbxPlugin;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const call = (m, p, ms) => api.invoke(m, p || {}, { timeoutMs: ms || 60000 });
+  // M-Harness 的「设置 → 连接 → Redis」里选了连接：上下文里带 connectionId，每次调后台都带上，由宿主把地址 / 账号 / 密码交给后台
+  const ctxCid = c => (c && typeof c.connectionId === "string" ? c.connectionId : "");
+  let cid = "";
+  const call = (m, p, ms) => api.invoke(m, cid ? Object.assign({}, p || {}, { connectionId: cid }) : p || {}, { timeoutMs: ms || 60000 });
   const val = id => ($(id) ? $(id).value : "");
   const pad = n => (n < 10 ? "0" : "") + n;
   const full = t => { if (!t) return "—"; const d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()); };
@@ -62,7 +65,7 @@
     const s = S.status, el = $("chip");
     if (!s || !s.saved) { el.textContent = "未连接"; el.className = "chip"; el.title = ""; return; }
     if (!s.connected) { el.textContent = "连接失败"; el.className = "chip"; el.title = s.error || ""; return; }
-    el.textContent = s.url.replace(/^rediss?:\/\//, "") + " · " + s.version + (s.mode && s.mode !== "standalone" ? " · " + s.mode : "") + (s.readonly ? " · 只读" : " · 可写");
+    el.textContent = (s.fromHost && s.connName ? s.connName + " · " : "") + s.url.replace(/^rediss?:\/\//, "") + " · " + s.version + (s.mode && s.mode !== "standalone" ? " · " + s.mode : "") + (s.readonly ? " · 只读" : " · 可写");
     el.className = "chip " + (s.readonly ? "ok" : "rw");
     el.title = s.url + (s.tls ? "（TLS）" : "") + (s.readonly ? "" : "（可以修改，小心操作）");
   }
@@ -338,8 +341,15 @@
   // ───────── 连接 ─────────
   async function renderConn() {
     let c = {};
-    try { c = await call("rd/connInfo"); } catch (e) {}
+    try { c = await call("rd/connInfo"); } catch (e) { $("view").innerHTML = failBox(e); return; }
     const s = S.status || {};
+    if (c.fromHost) {
+      // 连接来自 M-Harness：地址 / 账号 / 密码都在「设置 → 连接 → Redis」里管，这里只看信息和切换只读
+      $("view").innerHTML = '<h2>连接</h2><div class="form"><div class="card"><div class="row"><b>' + esc(c.connName || "Redis") + "</b>" + (c.env ? '<span class="badge' + (c.prod ? " bad" : "") + '">' + esc(c.env) + "</span>" : "") + '<span class="sp"></span>' + (s.connected ? '<span class="badge ok">已连接</span>' : '<span class="badge bad">未连上</span>') + '</div><div class="mono" style="margin-top:6px">' + esc(c.url) + (c.username ? " · 账号 " + esc(c.username) : "") + (c.tls ? " · TLS" : "") + "</div>" + (s.error ? '<div class="warn" style="margin-top:6px">' + esc(s.error) + "</div>" : "") +
+        '<div class="hint" style="margin-top:8px">这个连接来自 M-Harness「设置 → 连接 → Redis」，地址、账号、密码在那里修改；切换连接用插件顶部的连接栏。</div></div>' +
+        '<h3>只读保护</h3><div class="card"><div class="row"><span class="badge ' + (c.readonly ? "ok" : "warn") + '">' + (c.readonly ? "现在是只读" : "现在可以修改") + "</span>" + (c.prod ? '<span class="hint">「生产」环境的连接只能只读</span>' : '<button type="button" class="dbx-btn" data-act="ro-toggle">' + (c.readonly ? "允许修改" : "改回只读") + "</button>") + '</div><div class="hint" style="margin-top:6px">只读时，界面里没有任何修改入口，插件也不会向 Redis 发出写命令。给 AI 的工具永远只读。</div></div><div class="warn" id="connerr"></div></div>';
+      return;
+    }
     S.hostConns = c.hostConns || [];
     // 还没保存过连接、M-Harness 的「连接」页里有 Redis：先用它的地址 / 账号 / 库号（只有一个就直接选上）
     const pre = !c.saved && S.hostConns.length === 1 ? S.hostConns[0] : null;
@@ -415,5 +425,15 @@
     else if (act === "cfg-go") { S.cfgQ = val("cq"); loadConfig(); }
   });
 
-  api.ready.then(reload);
+  function resetAll() {
+    S.status = null; S.db = 0; S.inited = false; S.curKey = ""; S.detail = null; S.derr = ""; S.tab = "keys";
+    S.keys = { q: "", type: "", items: [], cursor: "0", done: true, loading: false, err: "", ran: false, scanned: 0 };
+    closeModal();
+  }
+  api.ready.then(() => {
+    cid = ctxCid(api.context);
+    // 在 M-Harness 里换了连接：整个界面按新连接重新加载
+    if (typeof api.onContext === "function") api.onContext(c => { const n = ctxCid(c); if (n !== cid) { cid = n; resetAll(); reload(); } });
+    return reload();
+  });
 })();

@@ -178,8 +178,46 @@ class Conn {
 
 // ───────── 配置 ─────────
 const DEFAULTS = { host: "", port: 6379, username: "", password: "", db: 0, tls: false, tlsInsecure: false, readonly: true };
-const getCfg = () => ({ ...DEFAULTS, ...cfg.get() });
 const str = (v, max = 500) => String(v == null ? "" : v).trim().slice(0, max);
+
+/**
+ * M-Harness 把「设置 → 连接 → Redis」里的连接交给我们（connection/connect，密码由它解密后给）：
+ * 连接信息只放在内存里，不写进插件自己的设置。界面 / AI 调用带着 connectionId 时就用对应的那个。
+ */
+const hostSess = new Map(); // connectionId → 配置
+let activeId = ""; // 这一次调用用的连接；空 = 插件自己保存的那个
+const getCfg = () => {
+  const own = cfg.get();
+  const h = activeId && hostSess.get(activeId);
+  // 只读开关是插件自己的设置（默认只读）；生产环境的连接永远只读
+  if (h) return { ...DEFAULTS, ...h, readonly: h.prod ? true : own.readonly !== false };
+  return { ...DEFAULTS, ...own };
+};
+
+function toSession(raw) {
+  const c = raw && typeof raw === "object" ? raw : {};
+  const ext = c.config || c.external_config || c.externalConfig || {};
+  const id = str(c.id || c.connectionId, 200);
+  if (!id) throw new Error("缺少连接 ID");
+  const host = str(c.host, 255).replace(/^\[|\]$/g, "");
+  if (!host) throw new Error("这个连接没有填主机");
+  const port = Number(c.port) || 6379;
+  const db = Number(c.db != null ? c.db : ext.db != null ? ext.db : 0) || 0;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("端口不合法");
+  if (!Number.isInteger(db) || db < 0 || db > 255) throw new Error("库号要是 0~255 的整数");
+  const tls = c.tls === true || c.tls === "true" || ext.tls === true || ext.tls === "true";
+  return { id, name: str(c.name || c.display_name, 100), env: str(ext.environment, 40), host, port, username: str(c.username, 200), password: c.password ? String(c.password).slice(0, 400) : "", db, tls, tlsInsecure: false, prod: ext.is_production === true || ext.is_production === "true", fromHost: true };
+}
+/** 这次调用该用哪个连接：带 connectionId 就用 M-Harness 给的，没连上就让宿主重连；不带就用插件自己保存的 */
+function useConn(p) {
+  const id = p && typeof p === "object" && typeof p.connectionId === "string" ? p.connectionId : "";
+  if (!id) {
+    activeId = "";
+    return;
+  }
+  if (!hostSess.has(id)) throw new Error("连接尚未建立或已经断开，请重新连接");
+  activeId = id;
+}
 
 function parseTarget(s) {
   s = str(s, 1000);
@@ -208,7 +246,8 @@ const urlOf = c => (c.tls ? "rediss" : "redis") + "://" + (c.host.includes(":") 
 
 function publicCfg() {
   const c = getCfg();
-  return { saved: !!c.host, host: c.host, port: c.port, username: c.username, hasPassword: !!c.password, db: c.db, tls: c.tls, tlsInsecure: c.tlsInsecure, readonly: c.readonly !== false, url: c.host ? urlOf(c) : "" };
+  const h = activeId && hostSess.get(activeId);
+  return { saved: !!c.host, host: c.host, port: c.port, username: c.username, hasPassword: !!c.password, db: c.db, tls: c.tls, tlsInsecure: c.tlsInsecure, readonly: c.readonly !== false, url: c.host ? urlOf(c) : "", ...(h ? { fromHost: true, connName: h.name, env: h.env, prod: !!h.prod } : {}) };
 }
 
 /**
@@ -489,6 +528,7 @@ async function connTest(p) {
 }
 
 function connSave(p) {
+  if (activeId) throw new Error("这是 M-Harness「设置 → 连接」里的连接，请在那里修改");
   const c = buildCfg(p);
   cfg.set({ ...c });
   if (conn) {
@@ -499,6 +539,7 @@ function connSave(p) {
 }
 
 function disconnect() {
+  if (activeId) throw new Error("这是 M-Harness「设置 → 连接」里的连接，请在那里修改");
   cfg.set({ host: "", password: "", username: "" });
   if (conn) {
     conn.destroy();
@@ -709,6 +750,8 @@ const sec = v => {
 };
 async function write(p) {
   needWrite();
+  // 这次调用该不该放行，在这里（还没切到别的连接时）定下来；后面排队执行时不再看全局状态
+  const rw = (c, args) => c.cmd(args);
   const op = String(p.op || "");
   const key = needKey(p.key);
   const k = kb(key);
@@ -751,6 +794,8 @@ async function write(p) {
 }
 
 function setReadonly(p) {
+  const h = activeId && hostSess.get(activeId);
+  if (h && h.prod && p.readonly === false) throw new Error("这是「生产」环境的连接，只能只读");
   cfg.set({ readonly: p.readonly !== false });
   return { readonly: p.readonly !== false };
 }
@@ -854,6 +899,58 @@ const methods = {
   "rd/clients": async () => clients(),
   "rd/config": async p => configGet(p),
   "rd/write": async p => write(p),
+};
+
+// 每个 rd/* 调用先定下用哪个连接（同步，紧接着就会排队执行，不会被别的调用插队改掉）
+for (const k of Object.keys(methods)) {
+  const f = methods[k];
+  methods[k] = async p => {
+    useConn(p);
+    return f(p);
+  };
+}
+
+/** 宿主的连接生命周期：connection/connect 把连接（含解密后的密码）交给我们，只放内存 */
+methods["connection/connect"] = async p => {
+  const s = toSession(p && p.connection);
+  const old = hostSess.get(s.id);
+  hostSess.set(s.id, s);
+  if (old && conn && sigOf(old) !== sigOf(s)) {
+    conn.destroy();
+    conn = null;
+  }
+  return { ok: true };
+};
+methods["connection/disconnect"] = async p => {
+  const id = str((p && (p.connectionId || p.id)) || "", 200);
+  hostSess.delete(id);
+  if (activeId === id) {
+    activeId = "";
+    if (conn) {
+      conn.destroy();
+      conn = null;
+    }
+  }
+  return null;
+};
+
+/** AI 调工具：宿主把选好的连接放在 lifecycle.connection 里；没有就用插件自己保存的 */
+const toolByName = new Map(tools.map(t => [t.name, t]));
+methods["mcp/call"] = async params => {
+  const t = toolByName.get(String((params && params.tool) || ""));
+  if (!t) return { content: [{ type: "text", text: "没有这个工具：" + (params && params.tool) }], isError: true };
+  try {
+    const lc = params && params.lifecycle && params.lifecycle.connection;
+    if (lc) {
+      const s = toSession(lc);
+      hostSess.set(s.id, s);
+      activeId = s.id;
+    } else activeId = "";
+    const r = await t.run((params && params.arguments) || {});
+    return { content: [{ type: "text", text: typeof r === "string" ? r : JSON.stringify(r, null, 2) }] };
+  } catch (e) {
+    return { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true };
+  }
 };
 
 if (require.main === module) serve({ id: "redis", version: VERSION, methods, tools });

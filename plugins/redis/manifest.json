@@ -1,7 +1,7 @@
 {
   "id": "redis",
   "name": "Redis",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "连接你自己的 Redis（单节点，支持密码 / ACL 账号 / TLS）：用 SCAN 安全地浏览键、按类型查看 string / hash / list / set / zset / stream 的内容和过期时间，看服务器概览（内存、命中率、淘汰、持久化）、慢查询、客户端连接和配置。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏密码和密钥。凭据只保存在本机。",
   "publisher": "M-Market",
   "license": "MIT",
@@ -13,7 +13,26 @@
     "ui": { "root": "ui", "entry": "ui/index.html" }
   },
   "contributions": [
-    { "type": "workbench", "icon": "assets/icon.svg", "label": "Redis" },
+    {
+      "type": "connection-provider",
+      "id": "redis.connection",
+      "label": "Redis",
+      "icon": "assets/icon.svg",
+      "database_type": "redis",
+      "description": "Single-node Redis (password / ACL user / TLS). With M-Harness the connection is taken from Settings → Connections → Redis.",
+      "fields": [
+        { "key": "display_name", "label": "Connection name", "type": "text", "default": "Redis", "binding": "name", "required": true },
+        { "key": "host", "label": "Host", "type": "text", "binding": "host", "placeholder": "127.0.0.1", "required": true },
+        { "key": "port", "label": "Port", "type": "number", "binding": "port", "default": 6379, "required": true },
+        { "key": "username", "label": "Username (Redis 6+ ACL, optional)", "type": "text", "binding": "username" },
+        { "key": "password", "label": "Password", "type": "password", "binding": "password" },
+        { "key": "db", "label": "Database", "type": "number", "binding": "config", "default": 0 },
+        { "key": "tls", "label": "Use TLS", "type": "boolean", "binding": "config", "default": false }
+      ],
+      "workbench": "redis.workbench",
+      "capabilities": ["connect", "disconnect"]
+    },
+    { "type": "workbench", "id": "redis.workbench", "icon": "assets/icon.svg", "label": "Redis" },
     {
       "type": "mcp",
       "tools": {

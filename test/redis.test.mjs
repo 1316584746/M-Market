@@ -73,6 +73,72 @@ describe("redis", { concurrency: 1 }, () => {
     assert.deepEqual((await q.call("rd/hostConns")).items, []);
   });
 
+  it("M-Harness 连接类插件：宿主 connection/connect 交来连接，界面 / AI 带着 connectionId 就直接用，不用再填", async () => {
+    const p = await start();
+    const conn = (over = {}) => ({ id: "h1", connectionId: "h1", name: "悟空", display_name: "悟空", host: "127.0.0.1", port: mock.port, username: "", password: PASS, db: 0, tls: false, config: { db: 0, tls: false, environment: "测试", is_production: false }, ...over });
+    // 还没交连接：带 connectionId 调用，要给出宿主认得的「尚未建立」，它会重连后再试
+    await assert.rejects(p.call("rd/status", { connectionId: "h1" }), /连接尚未建立或已经断开/);
+    assert.deepEqual(await p.call("connection/connect", { connection: conn() }), { ok: true });
+    const st = await p.call("rd/status", { connectionId: "h1" });
+    assert.equal(st.connected, true);
+    assert.equal(st.fromHost, true);
+    assert.equal(st.connName, "悟空");
+    assert.equal(st.version, "7.2.4");
+    assert.ok(!JSON.stringify(st).includes(PASS), "密码不回传");
+    const ks = await p.call("rd/keys", { connectionId: "h1", match: "user:*" });
+    assert.deepEqual(ks.items.map(i => i.key).sort(), ["user:1", "user:2"]);
+    // 不带 connectionId = 插件自己保存的那个（这里没有）
+    assert.equal((await p.call("rd/status")).saved, false);
+    await assert.rejects(p.call("rd/keys", {}), /还没有连接/);
+    // 宿主的连接不能在插件里改 / 清掉
+    await assert.rejects(p.call("rd/connSave", { connectionId: "h1", url: mock.url }), /设置 → 连接/);
+    await assert.rejects(p.call("rd/disconnect", { connectionId: "h1" }), /设置 → 连接/);
+    // 默认只读；放开后可写
+    await assert.rejects(p.call("rd/write", { connectionId: "h1", op: "set", key: "k-host", value: "1" }), /只读/);
+    await p.call("rd/setReadonly", { connectionId: "h1", readonly: false });
+    await p.call("rd/write", { connectionId: "h1", op: "set", key: "k-host", value: "1" });
+    assert.equal((await p.call("rd/key", { connectionId: "h1", key: "k-host" })).value.text, "1");
+    await p.call("rd/write", { connectionId: "h1", op: "del", key: "k-host" }); // 不留数据给别的测试
+    // AI 工具：宿主把连接放在 lifecycle.connection 里
+    const r = await p.call("mcp/call", { tool: "redis_status", arguments: {}, lifecycle: { connection: conn() } });
+    assert.match(r.content[0].text, /7\.2\.4/);
+    assert.ok(!r.isError);
+    assert.ok(!JSON.stringify(r).includes(PASS));
+    // 断开后用不了
+    await p.call("connection/disconnect", { connectionId: "h1", id: "h1" });
+    await assert.rejects(p.call("rd/status", { connectionId: "h1" }), /连接尚未建立或已经断开/);
+  });
+
+  it("M-Harness 连接：「生产」环境永远只读；密码错 / 缺密码说人话且不泄露；同时有多个连接互不串", async () => {
+    const p = await start();
+    const mk = (id, over = {}, cfgOver = {}) => ({ id, name: id, host: "127.0.0.1", port: mock.port, username: "", password: PASS, config: { environment: "测试", is_production: false, ...cfgOver }, ...over });
+    await p.call("connection/connect", { connection: mk("prod", {}, { environment: "生产", is_production: true }) });
+    await p.call("connection/connect", { connection: mk("dev") });
+    await assert.rejects(p.call("rd/setReadonly", { connectionId: "prod", readonly: false }), /生产/);
+    await p.call("rd/setReadonly", { connectionId: "dev", readonly: false });
+    // dev 放开了只读，prod 仍然不能写
+    await assert.rejects(p.call("rd/write", { connectionId: "prod", op: "set", key: "k-prod", value: "1" }), /只读/);
+    await p.call("rd/write", { connectionId: "dev", op: "set", key: "k-dev", value: "1" });
+    await p.call("rd/write", { connectionId: "dev", op: "del", key: "k-dev" }); // 不留数据给别的测试
+    assert.equal((await p.call("rd/status", { connectionId: "prod" })).prod, true);
+    assert.equal((await p.call("rd/status", { connectionId: "dev" })).prod, false);
+    // 密码错 / 缺
+    await p.call("connection/connect", { connection: mk("bad", { password: "wrong-pass-xyz" }) });
+    await assert.rejects(p.call("rd/keys", { connectionId: "bad" }), e => {
+      assert.match(e.message, /账号或密码不对/);
+      assert.ok(!e.message.includes("wrong-pass-xyz"));
+      return true;
+    });
+    await p.call("connection/connect", { connection: mk("nopw", { password: "" }) });
+    await assert.rejects(p.call("rd/keys", { connectionId: "nopw" }), /需要密码/);
+    // 配置不合法：主机为空 / 端口不对
+    await assert.rejects(p.call("connection/connect", { connection: mk("x", { host: " " }) }), /主机/);
+    await assert.rejects(p.call("connection/connect", { connection: mk("y", { port: 70000 }) }), /端口/);
+    // 宿主改了密码重新交一次：下一次调用用新的
+    await p.call("connection/connect", { connection: mk("bad", { password: PASS }) });
+    assert.equal((await p.call("rd/status", { connectionId: "bad" })).connected, true);
+  });
+
   it("保存后：状态、密码不回传、重启后还在、默认只读、断开会清掉账号密码", async () => {
     const home = tmpdir("redis-home");
     const p = await start(home);
