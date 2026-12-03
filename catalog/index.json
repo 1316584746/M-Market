@@ -420,6 +420,50 @@
       }
     },
     {
+      "id": "redis",
+      "name": "Redis",
+      "publisher": "M-Market",
+      "description": "连接你自己的 Redis（单节点，支持密码 / ACL 账号 / TLS）：用 SCAN 安全地浏览键、按类型查看 string / hash / list / set / zset / stream 的内容和过期时间，看服务器概览（内存、命中率、淘汰、持久化）、慢查询、客户端连接和配置。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏密码和密钥。凭据只保存在本机。",
+      "license": "MIT",
+      "homepage": "https://github.com/1316584746/M-Market",
+      "icon": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/plugins/redis/assets/icon.svg",
+      "source": "https://github.com/1316584746/M-Market",
+      "tags": [
+        "redis",
+        "cache",
+        "database",
+        "keys"
+      ],
+      "permissions": [
+        "net.connect:tcp"
+      ],
+      "latestVersion": "0.1.0",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "releasedAt": "2026-12-03",
+          "artifacts": [
+            {
+              "target": "universal",
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.1.0.dbxp",
+              "sha256": "4e5d99aab26dc2b020749747a1c7fc09d516271633a578d6c12cdb6f73f83781",
+              "size": 33108
+            }
+          ]
+        }
+      ],
+      "localizations": {
+        "zh-CN": {
+          "name": "Redis",
+          "description": "连接你自己的 Redis（单节点，支持密码 / ACL 账号 / TLS）：用 SCAN 安全地浏览键、按类型查看 string / hash / list / set / zset / stream 的内容和过期时间，看服务器概览（内存、命中率、淘汰、持久化）、慢查询、客户端连接和配置。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏密码和密钥。凭据只保存在本机。"
+        },
+        "en": {
+          "name": "Redis",
+          "description": "Console for your own Redis (single node; password / ACL user / TLS): browse keys safely with SCAN, view string / hash / list / set / zset / stream values and TTLs, server overview (memory, hit rate, evictions, persistence), slow log, clients and config. Read-only by default; AI tools are always read-only and mask passwords and secrets. Credentials stay on this machine."
+        }
+      }
+    },
+    {
       "id": "service-health",
       "name": "服务健康检查",
       "publisher": "M-Market",

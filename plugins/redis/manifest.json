@@ -1,0 +1,39 @@
+{
+  "id": "redis",
+  "name": "Redis",
+  "version": "0.1.0",
+  "description": "连接你自己的 Redis（单节点，支持密码 / ACL 账号 / TLS）：用 SCAN 安全地浏览键、按类型查看 string / hash / list / set / zset / stream 的内容和过期时间，看服务器概览（内存、命中率、淘汰、持久化）、慢查询、客户端连接和配置。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏密码和密钥。凭据只保存在本机。",
+  "publisher": "M-Market",
+  "license": "MIT",
+  "homepage": "https://github.com/1316584746/M-Market",
+  "icon": "assets/icon.svg",
+  "permissions": ["net.connect:tcp"],
+  "entrypoints": {
+    "backend": { "executable": "bin/backend.cjs" },
+    "ui": { "root": "ui", "entry": "ui/index.html" }
+  },
+  "contributions": [
+    { "type": "workbench", "icon": "assets/icon.svg", "label": "Redis" },
+    {
+      "type": "mcp",
+      "tools": {
+        "redis_status": { "description": "查看 Redis 是否连得上，以及版本、运行模式、各库键数量、是否只读" },
+        "redis_keys": { "description": "按模式用 SCAN 查键（键名、类型、剩余过期时间）" },
+        "redis_key": { "description": "查看一个键的类型、过期时间、大小和内容（密码、密钥类的值会被隐藏）" },
+        "redis_info": { "description": "查看服务器运行情况：内存、客户端、每秒操作数、命中率、淘汰 / 过期、持久化、主从" },
+        "redis_slowlog": { "description": "查看慢查询日志" }
+      }
+    }
+  ],
+  "localizations": {
+    "zh-CN": {
+      "name": "Redis",
+      "description": "连接你自己的 Redis（单节点，支持密码 / ACL 账号 / TLS）：用 SCAN 安全地浏览键、按类型查看 string / hash / list / set / zset / stream 的内容和过期时间，看服务器概览（内存、命中率、淘汰、持久化）、慢查询、客户端连接和配置。默认只读，要改先在「连接」里关闭只读；给 AI 用的工具全部只读，且会隐藏密码和密钥。凭据只保存在本机。"
+    },
+    "en": {
+      "name": "Redis",
+      "description": "Console for your own Redis (single node; password / ACL user / TLS): browse keys safely with SCAN, view string / hash / list / set / zset / stream values and TTLs, server overview (memory, hit rate, evictions, persistence), slow log, clients and config. Read-only by default; AI tools are always read-only and mask passwords and secrets. Credentials stay on this machine."
+    }
+  },
+  "tags": ["redis", "cache", "database", "keys"]
+}

@@ -11,6 +11,7 @@ import { seedTraces } from "../test/mock-traces.mjs";
 import { PASS, startMockGrafana, USER } from "../test/mock-grafana.mjs";
 import { startMockSkywalking, USER as SW_USER, PASS as SW_PASS } from "../test/mock-skywalking.mjs";
 import { startMockNacos, USER as NC_USER, PASS as NC_PASS } from "../test/mock-nacos.mjs";
+import { startMockRedis, PASS as RD_PASS } from "../test/mock-redis.mjs";
 import { startMockActuator, startMockHealthSw } from "../test/mock-health.mjs";
 
 const id = process.argv[2];
@@ -85,6 +86,13 @@ if (id === "nacos") {
   console.log(`假 Nacos：${ncMock.base}/nacos（账号 ${NC_USER} / 密码 ${NC_PASS}）`);
 }
 
+let rdMock = null;
+if (id === "redis") {
+  rdMock = await startMockRedis();
+  cleanups.push(rdMock.close);
+  console.log(`假 Redis：${rdMock.url}（密码 ${RD_PASS}；DEV_WRITABLE=1 时可修改）`);
+}
+
 if (id === "service-health") {
   // 假服务 + 假 SkyWalking + 假 Nacos + 示例代码目录；先用不同状态跑几次，让趋势图有点
   const act = await startMockActuator();
@@ -114,6 +122,10 @@ if (id === "service-health") {
 }
 
 if (ncMock) await plug.call("nc/connect", { url: ncMock.base + "/nacos/#/configurationManagement?namespace=", username: NC_USER, password: NC_PASS, writable: process.env.DEV_WRITABLE === "1" });
+if (rdMock) {
+  await plug.call("rd/connSave", { url: rdMock.url, password: RD_PASS });
+  if (process.env.DEV_WRITABLE === "1") await plug.call("rd/setReadonly", { readonly: false });
+}
 if (swMock) await plug.call("sw/connect", { url: swMock.base + "/dashboard/GENERAL/Service/Y2Etc3R1ZGlv.1/General-Service", mode: "basic", username: SW_USER, password: SW_PASS });
 if (grafanaMock) await plug.call("gf/connect", { url: grafanaMock.base, username: USER, password: PASS });
 

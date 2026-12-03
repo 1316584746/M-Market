@@ -36,12 +36,13 @@ https://raw.githubusercontent.com/1316584746/M-Market/HEAD/catalog/index.json
 | **Grafana**（`grafana`） | 只读连接你自己的 Grafana：组织与健康状态、正在触发的告警、按文件夹浏览仪表盘并直接看面板数据 | `grafana_status` `grafana_alerts` `grafana_dashboards` `grafana_dashboard` |
 | **SkyWalking**（`skywalking`） | 只读连接你自己的 Apache SkyWalking：服务列表、响应时间 / 吞吐 / 成功率 / Apdex / 百分位曲线、慢端点、实例、链路（调用树瀑布图）、告警；可直接粘贴仪表盘网址，支持网关账号密码 | `skywalking_status` `skywalking_services` `skywalking_service_metrics` `skywalking_endpoints` `skywalking_traces` `skywalking_trace` `skywalking_alarms` |
 | **Nacos**（`nacos`） | 连接你自己的 Nacos（1.x / 2.x），功能和网页一样：命名空间、配置管理（发布前先看差异、历史版本对比和回滚、监听查询、克隆）、服务和实例（上下线、权重）、集群节点、用户 / 角色 / 权限。**默认只读**，要改先在「连接」里关闭只读；AI 工具全部只读，并且会隐藏配置里的密码和密钥 | `nacos_status` `nacos_namespaces` `nacos_configs` `nacos_config` `nacos_config_history` `nacos_services` `nacos_service` `nacos_cluster` |
+| **Redis**（`redis`） | 连接你自己的 Redis（单节点，3.x 以上，支持账号 / 密码 / TLS）：按模式搜键（只用 `SCAN`，不会用 `KEYS` 卡住服务器）、查看 string / hash / list / set / zset / stream 的内容（JSON 自动格式化）、服务器概览（内存、命中率、持久化、主从）、慢查询、客户端连接、配置。**默认只读**，要改先在「连接」里关闭只读，之后可以改值、增删元素、改过期时间、改名、删除；AI 工具全部只读，并且会隐藏看起来像密码 / 密钥的值 | `redis_status` `redis_keys` `redis_key` `redis_info` `redis_slowlog` |
 | **modsearch**（`modsearch`） | 给 AI 联网搜索和读网页：Firecrawl / Keenable / You.com 免注册可用，Tavily / Exa 填 key 后加入；多引擎自动故障转移、多 key 轮换、配额冷却、内网防护；长页面分段读取 | `web_search` `x_search` `read_page` `modsearch_doctor` |
 | **AgentTeams**（`agent-teams`） | 多 Agent 团队协作：AI 当队长，组好带依赖的任务和持久成员；批准后成员自动领任务、互发消息，页面里看进度、任务依赖图、成员实时动态，并逐条确认成员的写文件 / 执行命令；可给任务加质量门（合同、完成证据、评审不过自动修复 + 复审） | 14 个 `agent_teams_*`（`create` `approve` `edit_plan` `add_member` `remove_member` `create_task` `reassign_task` `claim_task` `update_task` `amend_task` `send_message` `status` `resume` `delete`） |
 
 | **服务健康检查**（`service-health`） | 给一个服务做细致体检：可用性、错误、性能、资源、依赖、配置、代码、可观测性 8 个维度，出一个综合评分。数据来自你选填的 4 个来源：服务健康端点 / Actuator、SkyWalking、Nacos、本地代码目录。每个问题都给出位置（文件:行 / 接口 / SQL / 配置）、证据、原因、一步步的修改方案和改前改后代码；优化点会写清预期收益和推算依据。要检查的服务直接从你在 M-Harness 登记的代码仓库里选（可搜索，按 `spring.application.name` 找，多模块仓库有多个）；SkyWalking / Nacos 可以设一份公共的，各服务共用。每次检查生成一份**检查报告**（单个 HTML，可打印 / 存 PDF，另有 Markdown），能回看最近 20 次。除写报告文件外**全部只读**，报告里的密码 / 密钥会被打码 | `service_health_services` `service_health_targets` `service_health_run` `service_health_last` |
 
-十一个插件都是 **一个包三个系统通用**（Windows / macOS / Linux）：后台程序是 Node 脚本（`.cjs`），由 M-Harness 自带的 Node 运行，不用按系统编译。
+十二个插件都是 **一个包三个系统通用**（Windows / macOS / Linux）：后台程序是 Node 脚本（`.cjs`），由 M-Harness 自带的 Node 运行，不用按系统编译。
 
 ## 网站
 
@@ -55,7 +56,7 @@ https://raw.githubusercontent.com/1316584746/M-Market/HEAD/catalog/index.json
 - 下载只能是 https（本机地址除外），并且只能来自目录所在站点或 `raw.githubusercontent.com` / `github.com` / `objects.githubusercontent.com` / `cdn.jsdelivr.net` / `dl.dbxio.com`
 - 插件的界面跑在沙箱 iframe 里，网络访问只放行清单里用 `host.network:` 声明过的域名
 - 插件申请的权限会在安装前原样展示
-- **令牌和密码是明文存的**：GitHub 插件的 Personal Access Token、Grafana 插件的服务账号令牌 / 账号密码、SkyWalking 插件的账号密码 / 令牌、Nacos 插件的账号密码、服务健康检查插件里你填的各数据源账号密码、modsearch 的各引擎 API key、AgentTeams 里你自己填的自定义模型路由 key，都明文放在插件自己的数据目录里（沙箱里没有系统钥匙串）。请用最小权限的细粒度令牌。备份文件里不含它们。
+- **令牌和密码是明文存的**：GitHub 插件的 Personal Access Token、Grafana 插件的服务账号令牌 / 账号密码、SkyWalking 插件的账号密码 / 令牌、Nacos 插件的账号密码、Redis 插件的账号密码、服务健康检查插件里你填的各数据源账号密码、modsearch 的各引擎 API key、AgentTeams 里你自己填的自定义模型路由 key，都明文放在插件自己的数据目录里（沙箱里没有系统钥匙串）。请用最小权限的细粒度令牌。备份文件里不含它们。
 - GitHub 插件的 AI 写操作工具会真的改你的仓库（合并 PR、提交文件、发 Release 等），不想让 AI 动手就别在「让 AI 使用插件」里勾上它
 - 收录不等于背书：插件都是第三方代码，只装你信任的作者的
 
@@ -122,6 +123,7 @@ node scripts/dev-ui.mjs github  # 在浏览器里调某个插件的界面（换�
 - SkyWalking：只调用用户自己的 SkyWalking OAP 的 GraphQL 接口（`POST /graphql`），只发查询、拒绝写入类请求，不跟随重定向，报错里不带账号密码。不含 SkyWalking 的代码；SkyWalking 本体是 Apache-2.0。"Apache SkyWalking" 是 Apache 软件基金会的商标，本插件与其无隶属关系。
 - 服务健康检查：只发 `GET` 请求和只读的 GraphQL 查询（健康端点、SkyWalking、Nacos），并**只读**你指定的本地代码目录（不改文件、不上传）；读取 M-Harness 配置里登记的代码仓库列表（只读，用来列出服务）。唯一会写的是检查报告文件（默认写在插件数据目录，也可以在「目标与设置」里指定目录），所以声明了 `fs.write`。代码和配置检查是按行匹配的静态规则，结果是「疑似问题」，要结合上下文判断；优化点里的收益数字是按实测数据推算的预估，并写明了推算依据。账号密码明文存在插件数据目录，不进报告和工具结果；代码 / 配置里扫到的密码、密钥在报告里一律打码。
 - Nacos：只调用用户自己 Nacos 服务端的 HTTP 接口（`/nacos/v1/...`，即网页控制台使用的接口），不跟随重定向，报错里不带账号密码。默认只读，写操作要用户在「连接」里主动开启；给 AI 的工具永远只读，读到的配置里疑似密码 / 密钥的值会被打码。不含 Nacos 的代码；Nacos 本体是 Apache-2.0。
+- Redis：只连用户自己填的那一个 Redis 地址（自带的 RESP 客户端，没有第三方依赖），不跟随任何跳转，报错里不带密码。默认只读：只读时只会发出白名单里的读命令，查键只用 `SCAN`；写操作要用户在「连接」里主动开启；给 AI 的工具永远只读，读到的值里疑似密码 / 密钥的内容会被打码。声明的 `net.connect:tcp` 是原始 TCP 连接（Redis 协议不是 HTTP）。不含 Redis 的代码。
 
 ## 许可
 
