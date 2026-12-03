@@ -543,6 +543,9 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.equal(rep.sources.sw.state, "ok", rep.sources.sw.note);
     assert.ok(rep.findings.some(f => f.id === "err-alarms"), "应该读到告警：" + rep.findings.map(f => f.id).join());
     assert.ok(sw.queries.some(x => /getAlarm/.test(x) && !/needTotal/.test(x)), "要有不带 needTotal 的重试");
+    assert.ok(sw.queries.some(x => /getAlarm/.test(x) && !/needTotal/.test(x) && !/\)\s*\{\s*total\b/.test(x)), "重试的查询里也不能选 total 字段（9.7 的 Alarms 没有它）");
+    assert.ok(sw.queries.some(x => /getAlarm/.test(x) && !/msgs\s*\{[^}]*\bname\b/.test(x)), "最后要用不选 name 的写法（9.7 的 AlarmMessage 没有 name）");
+    assert.ok(!rep.notes.some(n => /告警/.test(n)), "告警读到了，不该再有「告警没取到」的提示：" + rep.notes.join("；"));
   });
 
   it("同步：SkyWalking 里的服务 + SLS 默认 Project 的 Logstore 列在服务下拉里，选一个自动建目标", async () => {

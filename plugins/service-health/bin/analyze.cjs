@@ -258,12 +258,12 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
       add({ id: "err-low-sla-endpoints", dim: "errors", sev: "warn", source: "sw", title: lowEp.length + " 个端点成功率低于 99%", where: lowEp.map(x => ({ type: "endpoint", label: x.name })), evidence: lowEp.map(x => x.name + "：" + fmtPct(x.value, 2)), why: "这些端点的失败比例明显高于整体。", steps: ["在 SkyWalking 里按端点筛选错误链路，逐个看出错位置。"], benefit: { summary: "修复后整体成功率上升。", basis: "定性收益。" } });
     }
     const al = sw.alarms;
-    check("errors", "最近 24 小时告警", al.total > 0 ? "warn" : "ok", al.total > 0 ? al.total + " 条：" + al.items.slice(0, 2).map(a => short(a.name, 40)).join("；") : "没有告警");
+    check("errors", "最近 24 小时告警", al.total > 0 ? "warn" : "ok", al.total > 0 ? al.total + " 条：" + al.items.slice(0, 2).map(a => short(a.name || a.message, 40)).join("；") : "没有告警");
     if (al.total > 0) {
       add({
         id: "err-alarms", dim: "errors", sev: "warn", source: "sw", title: "最近 24 小时触发了 " + al.total + " 条告警",
         where: [{ type: "metric", label: "SkyWalking 告警（关键词 " + sw.service + "）" }],
-        evidence: al.items.slice(0, 5).map(a => new Date(a.time).toISOString().slice(0, 16).replace("T", " ") + "  " + a.name + "：" + short(a.message, 120)),
+        evidence: al.items.slice(0, 5).map(a => new Date(a.time).toISOString().slice(0, 16).replace("T", " ") + "  " + (a.name ? a.name + "：" : "") + short(a.message, 120)),
         why: "告警是系统自己判断「不正常」的记录，需要有人确认是真实问题还是阈值不合理。",
         steps: ["逐条看告警内容，对应到上面「性能 / 错误 / 资源」里的具体问题处理。", "误报的调整告警规则阈值（config/alarm-settings.yml），避免告警疲劳；真实问题处理后在记录里写清根因。"],
         benefit: { summary: "告警被消化后，告警数量下降，真正的异常不会被淹没。", basis: "定性收益。" },
@@ -905,4 +905,4 @@ const NOTES = [
   "综合评分 = 各维度分数按权重加权（没有数据的维度不参与）；有严重问题时总分封顶（1 个严重最高 74 分，3 个及以上最高 59 分）。",
 ];
 
-module.exports = { analyze, toMarkdown, DIMS, sqlHints, maskLine, SRC_LABEL, NOTES, fmtMs, fmtPct };
+module.exports = { analyze, registryDisabled, toMarkdown, DIMS, sqlHints, maskLine, SRC_LABEL, NOTES, fmtMs, fmtPct };

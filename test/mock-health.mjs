@@ -169,6 +169,10 @@ export async function startMockHealthSw(opts = {}) {
       if (tm) data.queryTrace = { spans: TRACES[tm[1]] || [] };
       // 9.7：分页对象没有 needTotal，带上会校验失败（和真实服务器的报错一致）
       if (/getAlarm/.test(query) && /needTotal/.test(query)) return json(res, 200, { errors: [{ message: "Validation error (WrongType@[getAlarm]) : argument 'paging' with value 'ObjectValue{...needTotal...}' contains a field not in 'Pagination'" }], data: null });
+      // 9.7：Alarms 类型上也没有 total 字段（真实服务器报 Field 'total' in type 'Alarms' is undefined）
+      if (/getAlarm/.test(query) && /\)\s*\{\s*total\b/.test(query)) return json(res, 200, { errors: [{ message: "Validation error (FieldUndefined@[getAlarm/total]) : Field 'total' in type 'Alarms' is undefined" }], data: null });
+      // 9.7：AlarmMessage 没有 name 字段（有 id）
+      if (/getAlarm/.test(query) && /msgs\s*\{[^}]*\bname\b/.test(query)) return json(res, 200, { errors: [{ message: "Validation error (FieldUndefined@[getAlarm/msgs/name]) : Field 'name' in type 'AlarmMessage' is undefined" }], data: null });
       if (/getAlarm/.test(query)) data.getAlarm = { total: 2, msgs: [{ startTime: 1_700_000_000_000, scope: "Service", name: "ca-studio 响应时间过高", message: "Response time of service ca-studio is more than 1000ms in 2 minutes of last 10 minutes", tags: [] }, { startTime: 1_700_000_100_000, scope: "Service", name: "ca-studio 成功率过低", message: "Successful rate of service ca-studio is lower than 98% in 2 minutes", tags: [] }] };
       json(res, 200, { data });
     });

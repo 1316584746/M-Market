@@ -16,7 +16,7 @@ const { serve, settings, dataDir } = require("./rpc.cjs");
 const { httpCheck, swCheck, nacosCheck, checkUrl, request, SrcError } = require("./sources.cjs");
 const { scan } = require("./code.cjs");
 const { slsCheck, slsList, slsUrl } = require("./logs.cjs");
-const { analyze, toMarkdown, DIMS } = require("./analyze.cjs");
+const { analyze, registryDisabled, toMarkdown, DIMS } = require("./analyze.cjs");
 const { toHtml } = require("./report.cjs");
 const { listRepoServices } = require("./repos.cjs");
 
@@ -518,6 +518,12 @@ async function execute(job, t) {
       } catch {}
     }
     if (s.state === "ok" && res[key] && res[key].notes && res[key].notes.length) s.note = res[key].notes.length + " 项数据没取到（不影响其余检查）";
+    // Nacos 和代码扫描谁后完成都要重写 Nacos 那一行（有没有注册要看代码里的开关）
+    if ((key === "nacos" || key === "code") && res.nacos && stepOf("nacos").state === "ok") {
+      try {
+        stepOf("nacos").info = scrubText(sourceInfo("nacos", res.nacos, res.code), t);
+      } catch {}
+    }
   };
   const on = configured(t);
   const svc = t.service;
@@ -551,7 +557,7 @@ async function execute(job, t) {
   const rep = {
     id: t.id, name: t.name, service: svc || t.sw.service || t.nacos.service || "", at: Date.now(), ms: Date.now() - job.startedAt, version: VERSION,
     ...a,
-    sources: Object.fromEntries(Object.entries(src).map(([k, v]) => [k, { ...v, info: sourceInfo(k, res[k]) }])),
+    sources: Object.fromEntries(Object.entries(src).map(([k, v]) => [k, { ...v, info: sourceInfo(k, res[k], res.code) }])),
     notes: ["sw", "nacos", "log"].flatMap(k => ((res[k] && res[k].notes) || []).map(n => (k === "sw" ? "SkyWalking · " : k === "log" ? "日志 · " : "Nacos · ") + n)),
   };
   // 最后一道保险：报告里不可能出现保存的密码和令牌
@@ -568,8 +574,17 @@ async function execute(job, t) {
   job.history = store.history;
   job.state = "done";
 }
-function sourceInfo(k, r) {
+function sourceInfo(k, r, codeRes) {
   if (!r) return "";
+  if (k === "nacos" && !r.serviceFound) {
+    // 服务列表里没有它：要结合代码里的注册开关才能下结论
+    const off = registryDisabled(codeRes);
+    const head = "Nacos " + (r.version || "") + "，";
+    const tail = "，" + r.configs.length + " 个配置已检查";
+    if (off) return head + "只用作配置中心：代码里关了注册（" + off.file + ":" + off.line + " " + off.key + "=false），服务列表里没有它是正常的" + tail;
+    if (codeRes && codeRes.index) return head + "服务列表里没有它，代码里也没有关掉注册：可能没启动或注册失败（详见报告）" + tail;
+    return head + "服务列表里没有它（要看代码里是否关了注册才能判断，没配代码目录就无法确认）" + tail;
+  }
   if (k === "http") return r.base + "，健康检查 " + (r.health.reachable ? "可访问" : "不可访问") + "，指标 " + Object.keys(r.metrics).length + " 项";
   if (k === "sw") return r.serviceFound === false ? "没有找到服务 " + r.service : "SkyWalking " + (r.version || "") + "，服务 " + r.service + "，" + r.instanceCount + " 个实例，" + r.traces.length + " 条链路已分析";
   if (k === "nacos") return "Nacos " + (r.version || "") + "，" + (r.serviceFound ? r.instances.length + " 个实例" : "服务列表里没有它（未注册，或本来就只用配置中心）") + "，" + r.configs.length + " 个配置已检查";

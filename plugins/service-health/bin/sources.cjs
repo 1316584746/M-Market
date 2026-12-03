@@ -59,7 +59,9 @@ async function request(url, opts = {}) {
   let r;
   for (let i = 0; i < 3; i++) {
     r = await request1(url, opts);
-    if (!r.error || !/^(ECONNRESET|EAI_AGAIN|UND_ERR_SOCKET|ECONNABORTED|EPIPE)$/.test(r.code || "") || r.status) return r;
+    // 网关偶发的 502 / 503 / 504（比如 SkyWalking 前面的代理忙）也再试一下
+    const transient = r.error ? /^(ECONNRESET|EAI_AGAIN|UND_ERR_SOCKET|ECONNABORTED|EPIPE)$/.test(r.code || "") && !r.status : r.status === 502 || r.status === 503 || r.status === 504;
+    if (!transient) return r;
     await new Promise(ok => setTimeout(ok, 400 * (i + 1)));
   }
   return r;
@@ -382,16 +384,22 @@ async function swCheck(s, svcName) {
 
   // 告警
   const alarmRaw = await safe("告警", async () => {
-    // 9.7 的分页对象里没有 needTotal：先带、被拒再去掉
-    const aq = total => `{ getAlarm(duration: ${day.gql}, keyword: ${q(svcName)}, paging: { pageNum: 1, pageSize: 20${total ? ", needTotal: true" : ""} }) { total msgs { startTime scope name message } } }`;
+    // 不同版本的 OAP 字段不一样：9.7 的分页里没有 needTotal、Alarms 没有 total、AlarmMessage 没有 name（有 id）。
+    // 从「新字段多」到「只留公共字段」依次试，被校验拒绝再换下一种
+    const aq = v => `{ getAlarm(duration: ${day.gql}, keyword: ${q(svcName)}, paging: { pageNum: 1, pageSize: 20${v.total ? ", needTotal: true" : ""} }) { ${v.total ? "total " : ""}msgs { startTime scope ${v.name ? "name" : "id"} message } } }`;
     let r;
-    try {
-      r = await gql(aq(true));
-    } catch (e) {
-      if (!/Validation|Cannot query|undefined|syntax|invalid|WrongType|400/i.test(String(e.message))) throw e;
-      r = await gql(aq(false));
+    let last;
+    for (const v of [{ total: true, name: true }, { total: false, name: true }, { total: false, name: false }]) {
+      try {
+        r = await gql(aq(v));
+        break;
+      } catch (e) {
+        if (!/Validation|Cannot query|undefined|syntax|invalid|WrongType|400/i.test(String(e.message))) throw e;
+        last = e;
+      }
     }
-    return r.getAlarm || { total: 0, msgs: [] };
+    if (!r) throw last;    const a = r.getAlarm || { msgs: [] };
+    return { total: a.total != null ? a.total : (a.msgs || []).length, msgs: a.msgs || [] };
   }, { total: 0, msgs: [] });
 
   return {
@@ -617,7 +625,9 @@ async function nacosCheck(n, svcName) {
     } else hit = hit || (cur.configs.length ? null : withCfg);
     if (hit) {
       const was = ns || "public";
-      notes.push("命名空间「" + was + "」里没有服务 " + name + (hit.r.instances.length ? "" : " 的实例") + "，自动改用「" + (hit.o.namespaceShowName || hit.r.ns || "public") + "」（" + (hit.r.ns || "public") + "）；请把目标里的命名空间改成它");
+      const showName = hit.o.namespaceShowName || hit.r.ns || "public";
+      if (hit.r.instances.length) notes.push("命名空间「" + was + "」里没有服务 " + name + "，自动改用「" + showName + "」（" + (hit.r.ns || "public") + "）；请把目标里的命名空间改成它");
+      else notes.push("命名空间「" + was + "」里没有 " + name + " 的配置；在「" + showName + "」（" + (hit.r.ns || "public") + "）里找到了它的 " + hit.r.configs.length + " 个配置，自动改用这个命名空间读配置；请把目标里的命名空间改成它");
       cur = hit.r;
       ns = hit.r.ns;
     }
