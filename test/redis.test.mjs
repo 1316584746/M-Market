@@ -52,6 +52,27 @@ describe("redis", { concurrency: 1 }, () => {
     assert.equal((await p.call("rd/status")).saved, false, "测试连接不保存");
   });
 
+  it("M-Harness「连接」里配好的 Redis：自动列出地址 / 账号 / 库号，不读加密的密码，只列 redis 且已启用的", async () => {
+    const home = tmpdir("redis-host");
+    fs.writeFileSync(path.join(home, "connections.json"), JSON.stringify({ connections: [
+      { id: "r1", kind: "redis", name: "悟空", env: "测试", enabled: true, fields: { host: "10.1.2.3", port: "6380", db: "2", username: "app" } },
+      { id: "r2", kind: "redis", name: "停用的", enabled: false, fields: { host: "10.9.9.9", port: "6379" } },
+      { id: "x1", kind: "xxljob", name: "别的", enabled: true, fields: { url: "http://a" } },
+      { id: "d1", kind: "database", name: "库", enabled: true, fields: { host: "pg", port: "1921" } },
+    ] }));
+    fs.writeFileSync(path.join(home, "connection-secrets.json"), JSON.stringify({ r1: { password: "enc:djE-FAKE-ENCRYPTED" } }));
+    const p = await start(home);
+    const info = await p.call("rd/connInfo");
+    assert.equal(info.saved, false);
+    assert.equal(info.hostConns.length, 1);
+    assert.deepEqual({ ...info.hostConns[0] }, { id: "r1", name: "悟空", env: "测试", host: "10.1.2.3", port: 6380, db: 2, username: "app", tls: false, hasPassword: true });
+    assert.ok(!JSON.stringify(info).includes("FAKE-ENCRYPTED"), "加密串不出现在结果里");
+    assert.equal((await p.call("rd/hostConns")).items.length, 1);
+    // 没有 connections.json 也不报错
+    const q = await start();
+    assert.deepEqual((await q.call("rd/hostConns")).items, []);
+  });
+
   it("保存后：状态、密码不回传、重启后还在、默认只读、断开会清掉账号密码", async () => {
     const home = tmpdir("redis-home");
     const p = await start(home);

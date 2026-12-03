@@ -435,19 +435,20 @@
         "keys"
       ],
       "permissions": [
+        "fs.read",
         "net.connect:tcp"
       ],
-      "latestVersion": "0.1.0",
+      "latestVersion": "0.1.1",
       "versions": [
         {
-          "version": "0.1.0",
+          "version": "0.1.1",
           "releasedAt": "2026-12-03",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.1.0.dbxp",
-              "sha256": "4e5d99aab26dc2b020749747a1c7fc09d516271633a578d6c12cdb6f73f83781",
-              "size": 33108
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.1.1.dbxp",
+              "sha256": "659757d25a4e4f22b629a685dd43d0e461e2b6745352721febe8cb47d1826c07",
+              "size": 34205
             }
           ]
         }

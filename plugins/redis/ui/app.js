@@ -340,10 +340,15 @@
     let c = {};
     try { c = await call("rd/connInfo"); } catch (e) {}
     const s = S.status || {};
-    $("view").innerHTML = '<h2>连接</h2><div class="form">' +
-      field("地址", input("c-url", c.saved ? (c.tls ? "rediss://" : "redis://") + c.host + ":" + c.port : "", "redis://主机:6379（TLS 用 rediss://，也可以直接写 主机:6379）")) +
-      '<div class="row"><div style="flex:1;min-width:160px">' + field("账号（Redis 6+ ACL，没有就留空）", input("c-user", c.username || "", "")) + '</div><div style="flex:1;min-width:160px">' + field("密码", pw("c-pass", c.hasPassword ? "已保存（留空 = 不改）" : "")) + "</div></div>" +
-      '<div class="row"><div style="width:160px">' + field("默认库", input("c-db", c.saved ? c.db : 0, "0", 'inputmode="numeric"')) + '</div><label class="fld chk"><input type="checkbox" id="c-tls"' + (c.tls ? " checked" : "") + ' /> 使用 TLS</label><label class="fld chk"><input type="checkbox" id="c-insec"' + (c.tlsInsecure ? " checked" : "") + ' /> 不校验证书（自签名证书）</label></div>' +
+    S.hostConns = c.hostConns || [];
+    // 还没保存过连接、M-Harness 的「连接」页里有 Redis：先用它的地址 / 账号 / 库号（只有一个就直接选上）
+    const pre = !c.saved && S.hostConns.length === 1 ? S.hostConns[0] : null;
+    const hostUrl = h => (h.tls ? "rediss://" : "redis://") + h.host + ":" + h.port;
+    const hostBox = S.hostConns.length ? '<div class="card"><b>M-Harness「连接」里已配置的 Redis</b><div class="hint" style="margin:2px 0 6px">点「使用」会自动填好地址、账号和库号。密码是 M-Harness 加密保存的，插件读不到，这里要输入一次，之后保存在本插件里。</div>' + S.hostConns.map((h, i) => '<div class="row" style="margin-top:4px"><span class="badge">' + esc(h.env || "—") + "</span><b>" + esc(h.name) + '</b><span class="hint mono">' + esc(hostUrl(h) + (h.username ? " · " + h.username : "") + " · db" + h.db) + '</span><span class="sp"></span><button type="button" class="dbx-btn" data-act="use-host" data-i="' + i + '">使用</button></div>').join("") + "</div>" : "";
+    $("view").innerHTML = '<h2>连接</h2><div class="form">' + hostBox +
+      field("地址", input("c-url", c.saved ? (c.tls ? "rediss://" : "redis://") + c.host + ":" + c.port : pre ? hostUrl(pre) : "", "redis://主机:6379（TLS 用 rediss://，也可以直接写 主机:6379）")) +
+      '<div class="row"><div style="flex:1;min-width:160px">' + field("账号（Redis 6+ ACL，没有就留空）", input("c-user", c.saved ? c.username || "" : pre ? pre.username : "", "")) + '</div><div style="flex:1;min-width:160px">' + field("密码", pw("c-pass", c.hasPassword ? "已保存（留空 = 不改）" : "")) + "</div></div>" +
+      '<div class="row"><div style="width:160px">' + field("默认库", input("c-db", c.saved ? c.db : pre ? pre.db : 0, "0", 'inputmode="numeric"')) + '</div><label class="fld chk"><input type="checkbox" id="c-tls"' + ((c.saved ? c.tls : pre && pre.tls) ? " checked" : "") + ' /> 使用 TLS</label><label class="fld chk"><input type="checkbox" id="c-insec"' + (c.tlsInsecure ? " checked" : "") + ' /> 不校验证书（自签名证书）</label></div>' +
       '<div class="hint">只支持单个 Redis 节点（集群请连其中一个节点）。地址里带密码也行：redis://用户:密码@主机:6379/库号。账号密码只保存在本机。</div>' +
       '<div class="row"><button type="button" class="dbx-btn" data-act="conn-test">测试连接</button><button type="button" class="dbx-btn dbx-btn--primary" data-act="conn-save">保存并连接</button>' + (c.saved ? '<button type="button" class="dbx-btn" data-act="disconnect">断开并清除</button>' : "") + '<span id="ctest" class="hint"></span></div><div class="warn" id="connerr"></div>' +
       (c.saved ? '<h3>只读保护</h3><div class="card"><div class="row"><span class="badge ' + (c.readonly ? "ok" : "warn") + '">' + (c.readonly ? "现在是只读" : "现在可以修改") + '</span><button type="button" class="dbx-btn" data-act="ro-toggle">' + (c.readonly ? "允许修改" : "改回只读") + '</button></div><div class="hint" style="margin-top:6px">只读时，界面里没有任何修改入口，插件也不会向 Redis 发出写命令。给 AI 的工具永远只读。</div></div>' : "") + "</div>";
@@ -371,6 +376,16 @@
     const act = el.getAttribute("data-act"), i = Number(el.getAttribute("data-i"));
     if (act === "goto-conn") { S.tab = "conn"; render(); }
     else if (act === "eye") { const inp = $(el.getAttribute("data-for")); if (inp) { const show = inp.type === "password"; inp.type = show ? "text" : "password"; el.innerHTML = show ? EYE_OFF : EYE; } }
+    else if (act === "use-host") {
+      const h = (S.hostConns || [])[i];
+      if (!h) return;
+      $("c-url").value = (h.tls ? "rediss://" : "redis://") + h.host + ":" + h.port;
+      $("c-user").value = h.username || "";
+      $("c-db").value = h.db;
+      $("c-tls").checked = !!h.tls;
+      if ($("c-pass")) { $("c-pass").value = ""; $("c-pass").focus(); }
+      $("ctest").textContent = "已填好「" + h.name + "」的地址，输入密码后点「保存并连接」";
+    }
     else if (act === "conn-test") {
       $("ctest").textContent = "测试中…"; $("connerr").textContent = "";
       call("rd/connTest", formConn()).then(r => { $("ctest").innerHTML = '<span style="color:#16a34a">✓ 连接成功：Redis ' + esc(r.version) + "，" + esc(r.mode) + "（" + r.ms + " 毫秒）</span>"; }).catch(err => { $("ctest").textContent = ""; $("connerr").textContent = err.message || String(err); });

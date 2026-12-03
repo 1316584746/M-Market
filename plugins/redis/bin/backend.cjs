@@ -10,7 +10,9 @@
  */
 const net = require("node:net");
 const tls = require("node:tls");
-const { serve, settings } = require("./rpc.cjs");
+const fs = require("node:fs");
+const path = require("node:path");
+const { serve, settings, harnessHome } = require("./rpc.cjs");
 
 const cfg = settings();
 const VERSION = require("../manifest.json").version;
@@ -207,6 +209,36 @@ const urlOf = c => (c.tls ? "rediss" : "redis") + "://" + (c.host.includes(":") 
 function publicCfg() {
   const c = getCfg();
   return { saved: !!c.host, host: c.host, port: c.port, username: c.username, hasPassword: !!c.password, db: c.db, tls: c.tls, tlsInsecure: c.tlsInsecure, readonly: c.readonly !== false, url: c.host ? urlOf(c) : "" };
+}
+
+/**
+ * M-Harness「连接」页里配置的 Redis 连接（<家目录>/connections.json，kind = redis）。
+ * 只取地址 / 端口 / 库号 / 账号：密码由 M-Harness 加密保存（enc:…），插件拿不到也不去破解，所以密码仍要在这里输入一次。
+ */
+function hostConns() {
+  try {
+    const home = harnessHome();
+    if (!home) return [];
+    const j = JSON.parse(fs.readFileSync(path.join(home, "connections.json"), "utf8").replace(/^\uFEFF/, ""));
+    const hasSecret = (() => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(home, "connection-secrets.json"), "utf8").replace(/^\uFEFF/, "")) || {};
+      } catch {
+        return {};
+      }
+    })();
+    return (Array.isArray(j.connections) ? j.connections : [])
+      .filter(c => c && c.kind === "redis" && c.enabled !== false && c.fields && c.fields.host)
+      .slice(0, 50)
+      .map(c => {
+        const f = c.fields;
+        const port = Number(f.port) || 6379;
+        const db = Number(f.db);
+        return { id: String(c.id), name: str(c.name, 100), env: str(c.env, 40), host: str(f.host, 255), port, db: Number.isInteger(db) && db >= 0 ? db : 0, username: str(f.username, 100), tls: f.tls === true || f.tls === "true" || f.ssl === true || f.ssl === "true", hasPassword: !!(hasSecret[c.id] && hasSecret[c.id].password) };
+      });
+  } catch {
+    return [];
+  }
 }
 
 /** 把表单 / 连接串合成一份配置（密码留空 = 沿用已保存的，除非地址没变就不动） */
@@ -809,7 +841,8 @@ const tools = [
 
 const methods = {
   "rd/status": async () => status(),
-  "rd/connInfo": async () => publicCfg(),
+  "rd/connInfo": async () => ({ ...publicCfg(), hostConns: hostConns() }),
+  "rd/hostConns": async () => ({ items: hostConns() }),
   "rd/connTest": async p => connTest(p),
   "rd/connSave": async p => connSave(p),
   "rd/disconnect": async () => disconnect(),
