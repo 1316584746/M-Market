@@ -570,6 +570,8 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
 
   // ═════════ 配置 + 代码 ═════════
   const grouped = new Map();
+  // 明确写出从 Nacos 读到了哪些配置（命名空间、Data ID、分组），能和 Nacos 控制台「配置管理」逐个对上
+  if (nacos && nacos.configs.length) check("config", "Nacos 配置中心里的配置（已读取并扫描）", "ok", "命名空间 " + (nacos.ns || "public") + "：" + nacos.configs.map(c => c.dataId + " [" + c.group + "]").join("、"));
   if (nacos) for (const h of nacos.configHits) {
     const k = h.rule;
     if (!grouped.has(k)) grouped.set(k, { rule: RULE_BY_ID[k], items: [], total: 0 });

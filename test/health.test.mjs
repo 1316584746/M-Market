@@ -657,7 +657,7 @@ describe("service-health", { concurrency: 1 }, () => {
       return dir;
     };
     const src = { http: { state: "skip", note: "" }, sw: { state: "skip", note: "" }, nacos: { state: "ok", note: "" }, code: { state: "ok", note: "" }, log: { state: "skip", note: "" } };
-    const nacos = { base: "x", version: "2", ns: "test", group: "DEFAULT_GROUP", service: "ca-studio", serviceFound: false, instances: [], nodes: [], configs: [], configHits: [], notes: [], configCount: 2, probe: { status: 500, total: 1, similar: [], names: ["a [G]"] }, scanned: [] };
+    const nacos = { base: "x", version: "2", ns: "test", group: "DEFAULT_GROUP", service: "ca-studio", serviceFound: false, instances: [], nodes: [], configs: [{ dataId: "ca-studio-proxy.yml", group: "DEFAULT_GROUP" }, { dataId: "ca-studio.properties", group: "DEFAULT_GROUP" }], configHits: [], notes: [], configCount: 2, probe: { status: 500, total: 1, similar: [], names: ["a [G]"] }, scanned: [] };
     const run = async files => {
       const code = await scan(mk(files));
       const r = analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos, code, logs: null, src });
@@ -673,6 +673,8 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.equal(ck.status, "ok");
     assert.match(ck.detail, /bootstrap\.yml:10.*register-enabled/);
     assert.match(ck.detail, /配置中心/);
+    const cfgCk = a.r.dims.find(d => d.key === "config").checks.find(c => /Nacos 配置中心里的配置/.test(c.name));
+    assert.ok(cfgCk && /ca-studio-proxy\.yml \[DEFAULT_GROUP\]、ca-studio\.properties \[DEFAULT_GROUP\]/.test(cfgCk.detail), "报告里要写出读到了哪些 Nacos 配置");
     // properties 写法
     const b = await run({ "src/main/resources/application.properties": "spring.application.name=ca-studio\nspring.cloud.nacos.discovery.register-enabled=false\n" });
     assert.ok(!b.r.findings.some(f => f.id.startsWith("avail-not-registered")));
