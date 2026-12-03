@@ -102,6 +102,12 @@ function finding(rep, f, idx) {
   return h;
 }
 
+/**
+ * 报告里的「#f3」锚点：报告放在 srcdoc 的 iframe 里时，浏览器会把 #f3 当成「打开宿主页面#f3」，在受限的界面里就变成空白页。
+ * 所以报告自己接管点击：不让浏览器导航，只滚到对应的位置（单独打开 HTML 文件时同样可用）。
+ */
+const ANCHOR_JS = "document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[href^=\"#\"]');if(!a)return;e.preventDefault();var id=decodeURIComponent(a.getAttribute('href').slice(1));var el=document.getElementById(id);if(el){el.scrollIntoView({block:'start'});}},true);";
+
 function toHtml(rep) {
   const S = rep.summary || { headline: "", verdict: "", weakest: [], priorities: [], quick: [] };
   const c = rep.counts;
@@ -126,7 +132,7 @@ function toHtml(rep) {
   h += "<h2>" + n++ + ". 检查项明细</h2>" + rep.dims.map(d => '<div class="card" style="margin-bottom:10px"><b>' + esc(d.label) + '</b> <span style="color:#9ca3af;font-size:12px">' + esc(d.hint) + "</span><table>" + (d.checks.length ? d.checks.map(k => '<tr><td style="width:60px"><span class="st ' + k.status + '">' + CK[k.status] + '</span></td><td style="width:32%">' + esc(k.name) + "</td><td>" + esc(k.detail) + "</td></tr>").join("") : '<tr><td style="color:#9ca3af">没有检查项</td></tr>') + "</table></div>").join("");
   h += "<h2>" + n++ + ". 数据来源</h2><div class=\"card\"><table>" + Object.entries(rep.sources).map(([k, v]) => "<tr><td style=\"width:160px\"><b>" + esc(SRC_LABEL[k] || k) + "</b></td><td style=\"width:70px\">" + ({ ok: "已检查", fail: "失败", skip: "未配置" }[v.state] || esc(v.state)) + "</td><td>" + esc(v.info || v.note || "") + "</td></tr>").join("") + "</table>" + (rep.notes && rep.notes.length ? '<div style="margin-top:8px;color:#6b7280;font-size:12px">没取到的数据：' + rep.notes.slice(0, 10).map(esc).join("；") + "</div>" : "") + "</div>";
   h += "<h2>" + n++ + ". 说明</h2><ul class=\"note\">" + NOTES.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>";
-  h += '<div class="foot">由 M-Market · 服务健康检查 ' + esc(rep.version || "") + " 生成</div></div></body></html>";
+  h += '<div class="foot">由 M-Market · 服务健康检查 ' + esc(rep.version || "") + " 生成</div></div><script>" + ANCHOR_JS + "</script></body></html>";
   return h;
 }
 

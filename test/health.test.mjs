@@ -595,6 +595,28 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(a.conf.label, /推断/);
   });
 
+  it("报告 HTML 自带锚点脚本：点「建议先处理」里的标题只滚动不导航（srcdoc 里不会变空白页）", async () => {
+    const p = await start();
+    const { target } = await p.call("sh/save", { target: full() });
+    await runAndWait(p, target.id);
+    const html = (await p.call("sh/html", { id: target.id })).html;
+    const links = [...html.matchAll(/<a href="#(f\d+)">/g)].map(m => m[1]);
+    assert.ok(links.length > 0, "结论里有跳转链接");
+    for (const id of links) assert.ok(html.includes('id="' + id + '"'), "锚点目标存在：" + id);
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(js, "报告里有锚点脚本");
+    // 用假的 document 跑一遍：点击 #f0 链接时要 preventDefault，并滚到 f0
+    let handler;
+    const scrolled = [];
+    const doc = { addEventListener: (t, fn) => { if (t === "click") handler = fn; }, getElementById: id => (id === links[0] ? { scrollIntoView: o => scrolled.push([id, o.block]) } : null) };
+    new Function("document", js[1])(doc);
+    let prevented = false;
+    const a = { getAttribute: () => "#" + links[0] };
+    handler({ target: { closest: sel => (/a\[href/.test(sel) ? a : null) }, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.deepEqual(scrolled, [[links[0], "start"]]);
+  });
+
   it("代码里把 Nacos 注册关了（register-enabled: false）：服务列表里没有它是预期的，不报「找不到服务」", async () => {
     const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
     const { scan } = requireCjs("../plugins/service-health/bin/code.cjs");
