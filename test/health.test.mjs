@@ -595,6 +595,31 @@ describe("service-health", { concurrency: 1 }, () => {
     assert.match(a.conf.label, /推断/);
   });
 
+  it("数据源配了但没连上：报告写明「没连上、分数不完整、不能和之前比」；瞬间的连接重置会自动重试", async () => {
+    const { analyze } = requireCjs("../plugins/service-health/bin/analyze.cjs");
+    const { request } = requireCjs("../plugins/service-health/bin/sources.cjs");
+    const src = { http: { state: "skip", note: "没有配置健康检查地址" }, sw: { state: "fail", note: "连不上 SkyWalking：连接被重置" }, nacos: { state: "fail", note: "连不上 Nacos：连接被重置" }, code: { state: "ok", note: "" }, log: { state: "skip", note: "没配" } };
+    const r = analyze({ target: { http: {}, sw: {}, nacos: {}, code: {}, log: {} }, http: null, sw: null, nacos: null, code: { stats: { files: 1, lines: 1 }, byRule: {}, index: { controllers: [], sqls: [], entities: [], files: new Map(), registry: [] } }, logs: null, src });
+    assert.deepEqual(r.partial.failed.map(f => f.label), ["SkyWalking", "Nacos"]);
+    assert.match(r.partial.note, /已配置但这次没连上：SkyWalking（连接被重置）、Nacos（连接被重置）/);
+    assert.match(r.partial.note, /不能和之前含运行数据的检查结果比/);
+    assert.match(r.partial.note, /没配置：健康端点、日志（SLS）/);
+    assert.match(r.summary.verdict, /数据源没连上，分数不完整/);
+    // 没连上的数据源不算「补充接入」
+    assert.ok(!r.partial.missing.includes("SkyWalking"));
+    // 第一次连接被对端直接断开，第二次正常：request 自动重试后拿到结果
+    const http = await import("node:http");
+    let n = 0;
+    const srv = http.createServer((req, res) => { res.end("ok"); });
+    srv.on("connection", s => { if (++n === 1) s.destroy(); });
+    await new Promise(ok => srv.listen(0, "127.0.0.1", ok));
+    try {
+      const got = await request("http://127.0.0.1:" + srv.address().port + "/x", { timeout: 3000 });
+      assert.equal(got.status, 200, JSON.stringify(got));
+      assert.ok(n >= 2);
+    } finally { srv.close(); }
+  });
+
   it("报告 HTML 自带锚点脚本：点「建议先处理」里的标题只滚动不导航（srcdoc 里不会变空白页）", async () => {
     const p = await start();
     const { target } = await p.call("sh/save", { target: full() });

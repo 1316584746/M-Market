@@ -673,7 +673,10 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
   const summary = summarize({ score, grade, dims, findings, crit, capped: score != null && crit >= 1 });
   // 只接了部分数据源时要明说：评分只基于有数据的维度，别让人以为是完整体检
   const unscored = dims.filter(d => d.score == null);
-  const lacking = Object.keys(srcLabel).filter(k => !src[k] || src[k].state !== "ok").map(k => srcLabel[k]);
+  const lackKeys = Object.keys(srcLabel).filter(k => !src[k] || src[k].state !== "ok");
+  // 已经配了、但这次没连上的（网络 / VPN 抖动等）和压根没配的分开说：前者的分数不能和以前含运行数据的结果比
+  const failedSrc = lackKeys.filter(k => src[k] && src[k].state === "fail").map(k => ({ key: k, label: srcLabel[k], why: String(src[k].note || "").replace(/^连不上[^：]*：?/, "") || "连不上" }));
+  const lacking = lackKeys.filter(k => !(src[k] && src[k].state === "fail")).map(k => srcLabel[k]);
   const runtimeDims = ["availability", "errors", "performance", "resources", "dependencies"];
   const noRuntime = runtimeDims.every(k => dims.find(d => d.key === k).score == null);
   const partial = unscored.length
@@ -682,11 +685,14 @@ function analyze({ target, http, sw, nacos, code, logs, src }) {
         total: dims.length,
         unchecked: unscored.map(d => d.label),
         missing: lacking,
+        failed: failedSrc,
         staticOnly: noRuntime,
-        note: (noRuntime ? "本次只做了静态扫描（代码和配置），没有检查服务的运行状态。" : "本次只检查了 " + (dims.length - unscored.length) + " / " + dims.length + " 个维度。") + "评分只基于有数据的维度，不代表服务整体健康。未检查：" + unscored.map(d => d.label).join("、") + (lacking.length ? "；补充接入 " + lacking.join("、") + " 后可以检查更多。" : "。"),
+        note: (noRuntime ? "本次只做了静态扫描（代码和配置），没有检查服务的运行状态。" : "本次只检查了 " + (dims.length - unscored.length) + " / " + dims.length + " 个维度。") + "评分只基于有数据的维度，不代表服务整体健康。未检查：" + unscored.map(d => d.label).join("、") +
+          (failedSrc.length ? "。已配置但这次没连上：" + failedSrc.map(f => f.label + "（" + f.why + "）").join("、") + "，所以这次的分数" + (noRuntime ? "只剩代码一个维度" : "缺了这几路数据") + "，不能和之前含运行数据的检查结果比（之前高、这次低，是缺了数据，不是服务变差了）；网络 / VPN 恢复后重新检查" : "") +
+          (lacking.length ? (failedSrc.length ? "；没配置：" : "；补充接入 ") + lacking.join("、") + (failedSrc.length ? "。" : " 后可以检查更多。") : "。"),
       }
     : null;
-  if (partial) summary.verdict = (partial.staticOnly ? "（仅静态扫描）" : "（部分维度）") + summary.verdict;
+  if (partial) summary.verdict = (partial.failed.length ? "（数据源没连上，分数不完整）" : partial.staticOnly ? "（仅静态扫描）" : "（部分维度）") + summary.verdict;
   return {
     score, grade, capped: score != null && crit >= 1,
     partial,

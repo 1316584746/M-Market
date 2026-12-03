@@ -54,7 +54,17 @@ function scrubber(secrets) {
 }
 
 /** 一次请求；网络错误不抛，放在 error 里，方便健康检查把「连不上」当结果 */
-async function request(url, { method = "GET", headers = {}, body, timeout = 10000, maxBytes = 4 * 1024 * 1024 } = {}) {
+async function request(url, opts = {}) {
+  // 网络抖动（代理 / VPN 瞬间断开）：连接被重置这类，连不上、还没拿到任何回复的，等一下再试，最多再试 2 次
+  let r;
+  for (let i = 0; i < 3; i++) {
+    r = await request1(url, opts);
+    if (!r.error || !/^(ECONNRESET|EAI_AGAIN|UND_ERR_SOCKET|ECONNABORTED|EPIPE)$/.test(r.code || "") || r.status) return r;
+    await new Promise(ok => setTimeout(ok, 400 * (i + 1)));
+  }
+  return r;
+}
+async function request1(url, { method = "GET", headers = {}, body, timeout = 10000, maxBytes = 4 * 1024 * 1024 } = {}) {
   const t0 = process.hrtime.bigint();
   let res;
   try {
