@@ -438,17 +438,17 @@
         "fs.read",
         "net.connect:tcp"
       ],
-      "latestVersion": "0.2.0",
+      "latestVersion": "0.2.1",
       "versions": [
         {
-          "version": "0.2.0",
+          "version": "0.2.1",
           "releasedAt": "2026-12-03",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.2.0.dbxp",
-              "sha256": "2d422ea6695f7b2355143798ee33df6eadea33c3af3b94fd20f24ae543268d8f",
-              "size": 36835
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/redis-0.2.1.dbxp",
+              "sha256": "396b93d20f332676eccb0aad71dfd313e8fb17f7692c327093908f2d0e413f5f",
+              "size": 36861
             }
           ]
         }
@@ -486,17 +486,17 @@
         "net.connect:https",
         "net.connect:http"
       ],
-      "latestVersion": "0.1.26",
+      "latestVersion": "0.1.27",
       "versions": [
         {
-          "version": "0.1.26",
+          "version": "0.1.27",
           "releasedAt": "2026-12-03",
           "artifacts": [
             {
               "target": "universal",
-              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.26.dbxp",
-              "sha256": "ed207f9aafc73ce348a0994eae5473e1e308b64900a66418826d4aa697472e75",
-              "size": 138165
+              "url": "https://raw.githubusercontent.com/1316584746/M-Market/HEAD/packages/service-health-0.1.27.dbxp",
+              "sha256": "c23bc22c66957455f7f782fb03e7aaf0f4899c4e48f9abdbec5284fa3904effe",
+              "size": 137947
             }
           ]
         }

@@ -410,7 +410,7 @@
     else if (act === "keys-search") { S.keys.q = val("kq"); S.keys.type = val("kt"); loadKeys(true); }
     else if (act === "keys-more") loadKeys(false);
     else if (act === "key-open") openKey(S.keys.items[i].key);
-    else if (act === "key-copy") { try { navigator.clipboard.writeText(S.detail.key).then(() => toast("已复制")); } catch (err) { toast("复制失败"); } }
+    else if (act === "key-copy") { try { Promise.resolve(api && typeof api.copy === "function" ? api.copy(S.detail.key) : navigator.clipboard.writeText(S.detail.key)).then(() => toast("已复制"), () => toast("复制失败")); } catch (err) { toast("复制失败"); } }
     else if (act === "str-mode") { S.strMode = el.getAttribute("data-m"); $("kd").innerHTML = detailHtml(); }
     else if (act === "more-cur") openKey(S.curKey, { cursor: S.detail.value.next });
     else if (act === "page-cur") openKey(S.curKey, { offset: Number(el.getAttribute("data-o")) });

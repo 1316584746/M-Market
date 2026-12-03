@@ -122,7 +122,11 @@
     }, 500);
   }
   async function copyText(text, okMsg) {
-    try { await navigator.clipboard.writeText(text); } catch {
+    try {
+      // 插件界面在受限的 iframe 里，浏览器自己的剪贴板用不了：走 M-Harness 提供的复制
+      if (api && typeof api.copy === "function") await api.copy(text);
+      else await navigator.clipboard.writeText(text);
+    } catch {
       const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
     }
     toast(okMsg);
@@ -133,20 +137,6 @@
       await copyText(text, "报告已复制（Markdown，可以直接贴到文档 / 工单）");
     } catch (e) { toast(e.message || String(e)); }
   }
-  function downloadHtml() {
-    if (!S.html) return;
-    try {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([S.html], { type: "text/html;charset=utf-8" }));
-      a.download = S.htmlName || "service-health-report.html";
-      document.body.appendChild(a); a.click(); a.remove();
-      toast("已开始下载；如果没反应，用「复制文件路径」去报告目录里找已保存的文件");
-    } catch (e) { toast("下载没成功：" + (e.message || e)); }
-  }
-  function printReport() {
-    try { const f = $("rptframe"); f.contentWindow.focus(); f.contentWindow.print(); } catch { toast("这里不能直接打印：先下载 HTML 再用浏览器打开打印"); }
-  }
-
   // ───────── 服务切换（可搜索）─────────
   const scoreCls = s => (s == null ? "g-none" : s >= 90 ? "g-ok" : s >= 75 ? "g-good" : s >= 60 ? "g-attn" : "g-bad");
   /** 列表：已配置的目标 + 代码仓库里还没建过目标的服务；按关键字过滤 */
@@ -354,8 +344,8 @@
     const latest = !S.viewAt;
     const opts = S.runs.map(r => '<option value="' + r.at + '"' + (String(r.at) === String(S.viewAt || (S.runs[0] || {}).at) ? " selected" : "") + (r.viewable ? "" : " disabled") + ">" + when(r.at) + "　" + (r.score == null ? "—" : r.score) + "（" + esc(r.grade) + "）" + (r === S.runs[0] ? "　最新" : "") + (r.viewable ? "" : "　（已清理）") + "</option>").join("");
     const f = rep.files || {};
-    return '<div class="rbar"><b>检查报告</b><select id="rsel" title="历史报告（保留最近 20 次）">' + opts + "</select>" + (latest ? "" : '<button type="button" class="lnk" data-act="rlatest">回到最新</button>') + '<span class="sp"></span><button type="button" class="dbx-btn" data-act="rcopy-md">复制 Markdown</button><button type="button" class="dbx-btn" data-act="rdl">下载 HTML</button><button type="button" class="dbx-btn" data-act="rprint">打印 / 存 PDF</button></div>' +
-      (f.html ? '<div class="rfile">已保存到：<span class="p">' + esc(f.html) + '</span><button type="button" class="lnk" data-act="rpath" data-p="' + esc(f.html) + '">复制 HTML 路径</button><button type="button" class="lnk" data-act="rpath" data-p="' + esc(f.md) + '">复制 Markdown 路径</button></div>' : f.error ? '<div class="rfile errt">' + esc(f.error) + "（可以先用「下载 HTML」或「复制 Markdown」）</div>" : "") +
+    return '<div class="rbar"><b>检查报告</b><select id="rsel" title="历史报告（保留最近 20 次）">' + opts + "</select>" + (latest ? "" : '<button type="button" class="lnk" data-act="rlatest">回到最新</button>') + '<span class="sp"></span><button type="button" class="dbx-btn" data-act="rcopy-md">复制 Markdown</button></div>' +
+      (f.html ? '<div class="rfile">已保存到：<span class="p">' + esc(f.html) + '</span><button type="button" class="lnk" data-act="rpath" data-p="' + esc(f.html) + '">复制 HTML 路径</button><button type="button" class="lnk" data-act="rpath" data-p="' + esc(f.md) + '">复制 Markdown 路径</button></div>' : f.error ? '<div class="rfile errt">' + esc(f.error) + "（可以用「复制 Markdown」）</div>" : "") +
       (S.html ? '<iframe id="rptframe" class="rframe" title="检查报告"></iframe>' : '<div class="hint">报告加载中…</div>');
   }
 
@@ -682,8 +672,6 @@
     }
     else if (act === "totab") { S.tab = b.dataset.t; render(); }
     else if (act === "rcopy-md") copyReport();
-    else if (act === "rdl") downloadHtml();
-    else if (act === "rprint") printReport();
     else if (act === "rpath") copyText(b.dataset.p, "路径已复制");
     else if (act === "rlatest") { S.viewAt = null; await loadHtml(); render(); }
   });
